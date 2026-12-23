@@ -127,9 +127,9 @@ final class LiveTests: XCTestCase {
         for character in text { pane.view.sendKey(TerminalKeyPress(typing: character)!) }
     }
 
-    private func wait(_ what: String, seconds: Double = 8, _ condition: () -> Bool) async throws {
+    private func wait(_ what: String, seconds: Double = 8, _ condition: () throws -> Bool) async throws {
         let end = Date.now.addingTimeInterval(seconds)
-        while !condition() {
+        while try !condition() {
             if Date.now > end { XCTFail("délai dépassé : \(what)"); throw CancellationError() }
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -210,6 +210,95 @@ final class LiveTests: XCTestCase {
         model.conflict?.proceed()
         try await wait("téléchargement") { model.transfers.count == 2 && model.transfers[0].isFinished }
         XCTAssertNil(model.transfers[0].error)
+    }
+
+    private func openFiles(at folder: URL) async throws -> FilesModel {
+        workspace.openFiles(makeHost(command: ""))
+        guard case .files(let model) = workspace.current!.content else { throw CancellationError() }
+        try await wait("question") { model.session.question != nil }
+        if case .hostKey(_, let reply) = model.session.question { reply(true) }
+        try await wait("dossier distant") { !model.remote.path.isEmpty }
+        model.openRemote(folder.path)
+        try await wait("dossier ouvert") { model.remote.path == folder.path }
+        return model
+    }
+
+    func testEditedFileGoesBackAndConflictsAreAsked() async throws {
+        let folder = directory.appending(path: "site")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let remote = folder.appending(path: "app.conf")
+        try "v1".write(to: remote, atomically: true, encoding: .utf8)
+        let model = try await openFiles(at: folder)
+        let edits = model.session.edits
+        var opened: [URL] = []
+        edits.openEditor = { opened.append($0) }
+        edits.open(remote.path)
+        try await wait("ouverture") { !opened.isEmpty }
+        let local = opened[0], edit = edits.items[0]
+        XCTAssertEqual(try String(contentsOf: local, encoding: .utf8), "v1")
+
+        // L'onglet fermé, l'édition continue. `atomically` remplace le fichier, comme beaucoup d'éditeurs.
+        workspace.closeCurrent()
+        XCTAssertTrue(model.session.isConnected)
+        try "version 2".write(to: local, atomically: true, encoding: .utf8)
+        try await wait("envoi") { try String(contentsOf: remote, encoding: .utf8) == "version 2" && edit.state == .synced }
+
+        // Quelqu'un change le fichier sur le serveur : rien n'est écrasé sans accord.
+        try "du serveur, plus long".write(to: remote, atomically: true, encoding: .utf8)
+        try "ma version".write(to: local, atomically: true, encoding: .utf8)
+        try await wait("conflit") { edit.state == .conflict }
+        XCTAssertEqual(try String(contentsOf: remote, encoding: .utf8), "du serveur, plus long")
+        edits.overwrite(edit)
+        try await wait("version choisie") { try String(contentsOf: remote, encoding: .utf8) == "ma version" && edit.state == .synced }
+        edits.close(edit)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: local.path))
+    }
+
+    func testDragToTheFinderDownloadsTheFile() async throws {
+        let folder = directory.appending(path: "site")
+        try FileManager.default.createDirectory(at: folder.appending(path: "img"), withIntermediateDirectories: true)
+        try "bonjour".write(to: folder.appending(path: "été.txt"), atomically: true, encoding: .utf8)
+        try "x".write(to: folder.appending(path: "img/a.png"), atomically: true, encoding: .utf8)
+        let model = try await openFiles(at: folder)
+        for (name, isDirectory, inside) in [("été.txt", false, ""), ("img", true, "a.png")] {
+            let provider = NSItemProvider()
+            let drag = RemoteDrag(hostID: model.hostID, path: folder.appending(path: name).path, isDirectory: isDirectory)
+            provider.register(drag)
+            XCTAssertEqual(provider.suggestedName, name)
+            let type = isDirectory ? "public.folder" : "public.data"
+            XCTAssertTrue(provider.registeredTypeIdentifiers.contains(type), "\(provider.registeredTypeIdentifiers)")
+            let copy = directory.appending(path: "reçu-" + name)
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+                    done.resume(with: Result { if let error { throw error }; try FileManager.default.copyItem(at: url!, to: copy) })
+                }
+            }
+            let file = inside.isEmpty ? copy : copy.appending(path: inside)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), isDirectory ? "x" : "bonjour")
+        }
+    }
+
+    func testFolderSyncTrashesOnTheMacOnlyAfterSuccess() async throws {
+        let folder = directory.appending(path: "site"), local = directory.appending(path: "ici")
+        for url in [folder, local] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        try "neuf".write(to: folder.appending(path: "neuf.txt"), atomically: true, encoding: .utf8)
+        try "vieux".write(to: local.appending(path: "ayah-test-vieux.txt"), atomically: true, encoding: .utf8)
+        let model = try await openFiles(at: folder)
+        var options = FilesModel.SyncOptions(local: local.path, remote: folder.path)
+        (options.toServer, options.deletesExtra) = (false, true)
+        let plan = try await model.plan(options)
+        XCTAssertEqual(plan.actions.count, 2)
+        let trash = FilesModel.trash
+        var trashed: [String] = []
+        FilesModel.trash = { trashed.append($0.lastPathComponent); try FileManager.default.removeItem(at: $0) }
+        defer { FilesModel.trash = trash }
+        model.sync(options, plan)
+        try await wait("synchronisé") { model.transfers.first?.isFinished == true }
+        XCTAssertNil(model.transfers[0].error)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: local.path), ["neuf.txt"])
+        XCTAssertEqual(trashed, ["ayah-test-vieux.txt"])
+        let again = try await model.plan(options)
+        XCTAssertTrue(again.actions.isEmpty)
     }
 
     /// Un serveur qui redémarre tue les shells, puis coupe le réseau un peu après.

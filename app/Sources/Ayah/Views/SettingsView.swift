@@ -47,6 +47,19 @@ private struct GeneralSettings: View {
                     Text("Si le serveur est lent").tag("auto"); Text("Toujours").tag("always"); Text("Jamais").tag("never")
                 }
             } footer: { Text("Affiche vos frappes avant la réponse du serveur. « Si le serveur est lent » l'active à partir de 30 ms.").footnote() }
+            Section("Fichiers") {
+                LabeledContent("Éditeur") {
+                    HStack {
+                        let editor = preferences.editorPath.isEmpty ? RemoteEdits.defaultEditor?.path : preferences.editorPath
+                        Text(editor.map { FileManager.default.displayName(atPath: $0) } ?? "Aucun")
+                        Button("Choisir…") {
+                            let panel = NSOpenPanel()
+                            (panel.directoryURL, panel.allowedContentTypes) = (URL(fileURLWithPath: "/Applications"), [.application])
+                            if panel.runModal() == .OK, let url = panel.url { preferences.editorPath = url.path }
+                        }
+                    }
+                }
+            }
             Section("Connexions") {
                 Toggle("Reconnecter après une coupure", isOn: $preferences.autoReconnect)
                 Toggle("Demander Touch ID avant d'utiliser un mot de passe enregistré", isOn: $preferences.requireTouchID)

@@ -146,10 +146,10 @@ final class Workspace {
         releaseSessions()
     }
 
-    /// Ferme les connexions que plus rien n'utilise. Un tunnel actif garde la sienne.
+    /// Ferme les connexions que plus rien n'utilise. Un tunnel actif ou un fichier en cours d'édition garde la sienne.
     private func releaseSessions() {
         let used = Set(tabs.flatMap { tab in tab.panes.map(\.hostID) + [tab.hostID].compactMap { $0 } })
-        for session in store.activeSessions where !used.contains(session.hostID) && session.forwards.isEmpty {
+        for session in store.activeSessions where !used.contains(session.hostID) && session.forwards.isEmpty && session.edits.items.isEmpty {
             session.disconnect()
         }
     }

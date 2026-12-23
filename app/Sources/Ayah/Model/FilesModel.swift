@@ -26,12 +26,21 @@ extension FileItem {
     }
 }
 
-/// Élément distant déplacé à la souris dans l'app.
+/// Élément distant déplacé à la souris, dans l'app ou vers le Finder.
 struct RemoteDrag: Codable, Transferable {
     let hostID: UUID
     let path: String
+    var isDirectory = false
+
+    var name: String { (path as NSString).lastPathComponent }
+
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: UTType(exportedAs: "app.ayah.remote-file"))
+        // Le téléchargement commence quand le Finder demande le fichier.
+        FileRepresentation(exportedContentType: .folder) { SentTransferredFile(try await FilesModel.export($0)) }
+            .suggestedFileName { $0.name }.exportingCondition(\.isDirectory)
+        FileRepresentation(exportedContentType: .data) { SentTransferredFile(try await FilesModel.export($0)) }
+            .suggestedFileName { $0.name }.exportingCondition { !$0.isDirectory }
     }
 }
 
@@ -97,6 +106,26 @@ final class FilesModel {
             self?.reloadRemote()
         }
         reloadRemote()
+        Self.open[hostID] = Weak(model: self)
+    }
+
+    private struct Weak { weak var model: FilesModel? }
+    /// Un glisser vers le Finder ne transporte que l'hôte et le chemin.
+    private static var open: [UUID: Weak] = [:]
+
+    /// Télécharge un élément déplacé vers une autre application.
+    static func export(_ drag: RemoteDrag) async throws -> URL {
+        guard let model = open[drag.hostID]?.model else { throw SshError.Other(message: "L'onglet Fichiers est fermé.") }
+        let folder = RemoteEdits.temporaryFolder(for: "Glisser")
+        let item = TransferItem(title: drag.name, isUpload: false)
+        model.transfers.insert(item, at: 0)
+        let client = try await model.client()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            item.transfer = client.download(remotePaths: [drag.path], localDir: folder.path, observer: Observer(item) {
+                if let error = item.error { continuation.resume(throwing: SshError.Other(message: error)) } else { continuation.resume() }
+            })
+        }
+        return folder.appending(path: drag.name)
     }
 
     func close() {
@@ -229,16 +258,50 @@ final class FilesModel {
         names.count == 1 ? names[0] : "\(names.count) éléments"
     }
 
-    private func run(title: String, isUpload: Bool, _ start: @escaping (Sftp, Observer) -> Transfer) {
+    @discardableResult
+    private func run(title: String, isUpload: Bool, _ start: @escaping (Sftp, Observer) -> Transfer, then: ((TransferItem) -> Void)? = nil) -> TransferItem {
         let item = TransferItem(title: title, isUpload: isUpload)
         transfers.insert(item, at: 0)
         Task {
             do {
                 item.transfer = start(try await client(), Observer(item) { [weak self] in
+                    then?(item)
                     if isUpload { self?.reloadRemote() } else { self?.loadLocal() }
                 })
             } catch {
                 (item.error, item.isFinished) = (error.text, true)
+            }
+        }
+        return item
+    }
+
+    // MARK: Dossier synchronisé
+
+    /// Remplacé dans les tests, qui ne remplissent pas la vraie corbeille.
+    static var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
+    struct SyncOptions: Equatable {
+        var local: String
+        var remote: String
+        var toServer = true
+        var deletesExtra = false
+        var excludes: [String] = []
+    }
+
+    func plan(_ o: SyncOptions) async throws -> SyncPlan {
+        try await client().planSync(localDir: o.local, remoteDir: o.remote, toServer: o.toServer, deleteExtra: o.deletesExtra, excludes: o.excludes)
+    }
+
+    func sync(_ o: SyncOptions, _ plan: SyncPlan) {
+        run(title: "Synchronisation de " + (o.toServer ? o.local as NSString : o.remote as NSString).lastPathComponent, isUpload: o.toServer) {
+            $0.runSync(localDir: o.local, remoteDir: o.remote, toServer: o.toServer, actions: plan.actions, observer: $1)
+        } then: { [weak self] item in
+            guard item.error == nil, !o.toServer else { return }
+            // Côté Mac, la corbeille permet de revenir en arrière.
+            for action in plan.actions where action.kind == .delete {
+                do { try Self.trash(URL(fileURLWithPath: Self.join(o.local, action.path))) } catch {
+                    self?.local.error = error.localizedDescription
+                }
             }
         }
     }

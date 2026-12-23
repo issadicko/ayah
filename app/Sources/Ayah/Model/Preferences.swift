@@ -19,6 +19,9 @@ final class Preferences {
     var optionAsMeta: Bool { didSet { save("optionAsMeta", optionAsMeta) } }
     var appearance: String { didSet { save("appearance", appearance); applyAppearance() } }
     var requireTouchID: Bool { didSet { save("requireTouchID", requireTouchID) } }
+    /// Application qui ouvre les fichiers distants. Vide : l'éditeur de texte de macOS.
+    var editorPath: String { didSet { save("editorPath", editorPath) } }
+    var syncExcludes: String { didSet { save("syncExcludes", syncExcludes) } }
     var assistantModel: String { didSet { save("assistantModel", assistantModel) } }
     /// Joindre l'écran du terminal aux questions : à activer par l'utilisateur.
     var assistantSendsScreen: Bool { didSet { save("assistantSendsScreen", assistantSendsScreen) } }
@@ -42,6 +45,8 @@ final class Preferences {
         optionAsMeta = d.bool(forKey: "optionAsMeta")
         appearance = d.string(forKey: "appearance") ?? "system"
         requireTouchID = d.bool(forKey: "requireTouchID")
+        editorPath = d.string(forKey: "editorPath") ?? ""
+        syncExcludes = d.string(forKey: "syncExcludes") ?? ".git, node_modules, .DS_Store"
         assistantModel = d.string(forKey: "assistantModel") ?? "claude-opus-5-6"
         assistantSendsScreen = d.bool(forKey: "assistantSendsScreen")
         predictiveEcho = d.string(forKey: "predictiveEcho") ?? "auto"

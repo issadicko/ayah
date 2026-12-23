@@ -5,6 +5,7 @@ struct FilesView: View {
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deleting: [FileItem] = []
+    @State private var isSyncing = false
     @Environment(\.chrome) private var chrome
 
     private enum Naming { case folder, rename(FileItem), mode(FileItem) }
@@ -23,7 +24,10 @@ struct FilesView: View {
                     return true
                 }
                 transferButtons
-                FolderPane(title: "Serveur", folder: model.remote, open: model.openRemote, reload: model.reloadRemote) { items in
+                FolderPane(title: "Serveur", folder: model.remote, open: model.openRemote, reload: model.reloadRemote, openFile: { model.session.edits.open($0.path) }) { items in
+                    if let item = items.first, items.count == 1, !item.isDirectory {
+                        Button("Modifier dans l'éditeur") { model.session.edits.open(item.path) }
+                    }
                     Button("Télécharger sur ce Mac") { model.download(items.map(\.path)) }.disabled(items.isEmpty)
                     Divider()
                     Button("Nouveau dossier…") { (name, naming) = ("", .folder) }
@@ -38,13 +42,14 @@ struct FilesView: View {
                     Divider()
                     Button("Supprimer…", role: .destructive) { deleting = items }.disabled(items.isEmpty)
                 } row: { item in
-                    TableRow(item).draggable(RemoteDrag(hostID: model.hostID, path: item.path))
+                    TableRow(item).draggable(RemoteDrag(hostID: model.hostID, path: item.path, isDirectory: item.isDirectory))
                 }
                 .dropDestination(for: URL.self) { urls, _ in
                     model.upload(urls.filter(\.isFileURL).map(\.path))
                     return true
                 }
             }
+            if !model.session.edits.items.isEmpty { edits }
             if !model.transfers.isEmpty { transfers }
         }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
@@ -62,6 +67,7 @@ struct FilesView: View {
             let names = model.conflict?.names ?? []
             Text("Déjà présents : " + names.prefix(6).joined(separator: ", ") + (names.count > 6 ? " et \(names.count - 6) autres." : "."))
         }
+        .sheet(isPresented: $isSyncing) { SyncSheet(model: model).environment(\.chrome, chrome) }
         .overlay {
             if let question = model.session.question { QuestionCard(question: question) }
         }
@@ -73,6 +79,10 @@ struct FilesView: View {
                 .disabled(model.local.selection.isEmpty)
             IconButton(symbol: "arrow.left", help: "Télécharger la sélection sur ce Mac") { model.download(model.remote.selected.map(\.path)) }
                 .disabled(model.remote.selection.isEmpty)
+        }
+        .overlay(alignment: .bottom) {
+            IconButton(symbol: "arrow.triangle.2.circlepath", help: "Synchroniser les deux dossiers…") { isSyncing = true }
+                .disabled(model.remote.path.isEmpty).offset(y: 44)
         }
         .frame(width: 38).frame(maxHeight: .infinity)
         .background(chrome.sidebar)
@@ -101,6 +111,17 @@ struct FilesView: View {
         }
     }
 
+    private var edits: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(chrome.line).frame(height: 1)
+            Text("Ouverts dans l'éditeur").font(.system(size: 11, weight: .semibold)).foregroundStyle(chrome.dim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
+            ForEach(model.session.edits.items) { EditRow(edit: $0, edits: model.session.edits) }
+        }
+        .padding(.bottom, 6)
+        .background(chrome.sidebar)
+    }
+
     private var transfers: some View {
         VStack(spacing: 0) {
             Rectangle().fill(chrome.line).frame(height: 1)
@@ -117,6 +138,40 @@ struct FilesView: View {
             .padding(.bottom, 6)
         }
         .background(chrome.sidebar)
+    }
+}
+
+private struct EditRow: View {
+    let edit: RemoteEdits.Edit
+    let edits: RemoteEdits
+    @State private var isClosing = false
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pencil").foregroundStyle(chrome.dim)
+            Text(edit.name).lineLimit(1).truncationMode(.middle).frame(width: 200, alignment: .leading).help(edit.path)
+            switch edit.state {
+            case .opening: Text("Ouverture…").foregroundStyle(chrome.dim)
+            case .sending: Text("Envoi…").foregroundStyle(chrome.dim)
+            case .synced: Text(edit.savedAt.map { "Envoyé à \($0.formatted(date: .omitted, time: .standard))" } ?? "Chaque enregistrement part sur le serveur").foregroundStyle(chrome.dim)
+            case .conflict:
+                Text("Le fichier a changé sur le serveur.").foregroundStyle(chrome.yellow)
+                Button("Garder ma version") { edits.overwrite(edit) }
+                Button("Prendre celle du serveur") { edits.reload(edit) }
+            case .failed(let message):
+                Text(message).foregroundStyle(chrome.red).lineLimit(1).help(message)
+                Button("Réessayer") { edits.retry(edit) }
+            }
+            Spacer()
+            IconButton(symbol: "xmark", help: "Ne plus suivre ce fichier", size: 20) {
+                if edit.state == .synced { edits.close(edit) } else { isClosing = true }
+            }
+        }
+        .controlSize(.small).padding(.horizontal, 14).frame(height: 28)
+        .confirmationDialog("Abandonner les modifications non envoyées de « \(edit.name) » ?", isPresented: $isClosing) {
+            Button("Abandonner", role: .destructive) { edits.close(edit) }
+        }
     }
 }
 
@@ -151,6 +206,7 @@ private struct FolderPane<Menu: View, Row: TableRowContent>: View where Row.Tabl
     @Bindable var folder: FolderModel
     let open: (String) -> Void
     let reload: () -> Void
+    var openFile: ((FileItem) -> Void)?
     @ViewBuilder let menu: ([FileItem]) -> Menu
     @TableRowBuilder<FileItem> let row: (FileItem) -> Row
     @State private var typedPath = ""
@@ -200,7 +256,7 @@ private struct FolderPane<Menu: View, Row: TableRowContent>: View where Row.Tabl
             .contextMenu(forSelectionType: String.self) { paths in
                 menu(folder.items.filter { paths.contains($0.path) })
             } primaryAction: { paths in
-                if let item = folder.items.first(where: { paths.contains($0.path) }), item.isDirectory { open(item.path) }
+                if let item = folder.items.first(where: { paths.contains($0.path) }), item.isDirectory { open(item.path) } else if let item = folder.items.first(where: { paths.contains($0.path) }) { openFile?(item) }
             }
         }
         .frame(maxWidth: .infinity)

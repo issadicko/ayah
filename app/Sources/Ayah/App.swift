@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         Preferences.shared.applyAppearance()
+        RemoteEdits.cleanTemporaryFolders()
         NSWindow.allowsAutomaticWindowTabbing = false
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkSessions() }

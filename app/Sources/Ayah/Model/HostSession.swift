@@ -28,6 +28,9 @@ final class HostSession {
     private(set) var forwards: [UUID: Forward] = [:]
     private(set) var tunnelErrors: [UUID: String] = [:]
 
+    /// Fichiers ouverts dans un éditeur.
+    @ObservationIgnored private(set) lazy var edits = RemoteEdits(session: self)
+
     @ObservationIgnored private(set) var connection: Connection?
     @ObservationIgnored private var bridge: Bridge?
     @ObservationIgnored private var connecting: Task<Connection, Error>?
@@ -159,7 +162,7 @@ final class HostSession {
         connection = nil
         bridge = nil
         latency = nil
-        guard Preferences.shared.autoReconnect, !listeners.isEmpty || !wantedTunnels.isEmpty else {
+        guard Preferences.shared.autoReconnect, !listeners.isEmpty || !wantedTunnels.isEmpty || !edits.items.isEmpty else {
             state = .failed(.Closed)
             return
         }
