@@ -27,12 +27,53 @@ final class ShellPort: @unchecked Sendable {
     }
 }
 
+/// Observe la sortie du serveur sur le thread réseau.
+final class OutputTap: @unchecked Sendable {
+    private let lock = NSLock()
+    private var activeRecorder: Recorder?
+    private var alternate = false
+    private var tail = Data()
+    private var scheduled = false
+    var onOutput: (@MainActor () -> Void)?
+
+    var recorder: Recorder? {
+        get { lock.withLock { activeRecorder } }
+        set { lock.withLock { activeRecorder = newValue } }
+    }
+
+    /// Vrai dans vim, less, htop… : ils utilisent l'écran alternatif.
+    var isAlternateScreen: Bool { lock.withLock { alternate } }
+
+    func reset() { lock.withLock { (alternate, tail) = (false, Data()) } }
+
+    func consume(_ data: Data) {
+        let notify = lock.withLock {
+            activeRecorder?.output(data)
+            // Une séquence peut être coupée entre deux paquets.
+            let window = tail + data
+            tail = Data(window.suffix(7))
+            if let last = window.range(of: Data("\u{1b}[?1049".utf8), options: .backwards), last.upperBound < window.endIndex {
+                alternate = window[last.upperBound] == UInt8(ascii: "h")
+            }
+            defer { scheduled = true }
+            return !scheduled
+        }
+        // Une seule vérification par rafale, après l'analyse par libghostty.
+        guard notify else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(3)) { [self] in
+            lock.withLock { scheduled = false }
+            MainActor.assumeIsolated { onOutput?() }
+        }
+    }
+}
+
 /// Reçoit la sortie d'un shell. Vit jusqu'à `on_exit`.
 private final class Sink {
     let output: InMemoryTerminalSession
+    let tap: OutputTap
     let onExit: @Sendable (Int32) -> Void
-    init(output: InMemoryTerminalSession, onExit: @escaping @Sendable (Int32) -> Void) {
-        (self.output, self.onExit) = (output, onExit)
+    init(output: InMemoryTerminalSession, tap: OutputTap, onExit: @escaping @Sendable (Int32) -> Void) {
+        (self.output, self.tap, self.onExit) = (output, tap, onExit)
     }
 }
 
@@ -53,7 +94,14 @@ final class TerminalPane: NSObject, Identifiable {
     private(set) var searchTotal: Int?
     private(set) var searchIndex: Int?
     var isSearching = false
+    private(set) var isRecording = false
+    private(set) var recordingError: String?
 
+    /// Contient le terminal et le calque de l'écho prédictif.
+    @ObservationIgnored let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    @ObservationIgnored let tap = OutputTap()
+    @ObservationIgnored private(set) lazy var echo = PredictiveEcho(screen: self)
+    @ObservationIgnored private let overlay = PredictionOverlay(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     @ObservationIgnored let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     @ObservationIgnored let terminal: InMemoryTerminalSession
     @ObservationIgnored private let port = ShellPort()
@@ -75,7 +123,14 @@ final class TerminalPane: NSObject, Identifiable {
         let port = port
         let resized = Resized()
         terminal = InMemoryTerminalSession(
-            write: { port.write($0) },
+            write: { data in
+                port.write(data)
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { resized.pane?.didType(data) }
+                } else {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { resized.pane?.didType(data) } }
+                }
+            },
             resize: { viewport in
                 port.resize(viewport)
                 DispatchQueue.main.async { MainActor.assumeIsolated { resized.pane?.didResize(viewport) } }
@@ -91,6 +146,13 @@ final class TerminalPane: NSObject, Identifiable {
         view.delegate = self
         view.controller = Preferences.shared.controller
         view.configuration = TerminalSurfaceOptions(backend: .inMemory(terminal))
+        for subview in [view, overlay] {
+            subview.autoresizingMask = [.width, .height]
+            container.addSubview(subview)
+        }
+        overlay.fontSize = Preferences.shared.fontSize
+        echo.onChange = { [weak self] in self?.overlay.predictions = $0 }
+        tap.onOutput = { [weak self] in self?.echo.verify() }
         session.onReconnect(self) { [weak self] in self?.resume() }
         start()
     }
@@ -120,13 +182,16 @@ final class TerminalPane: NSObject, Identifiable {
     }
 
     private func attach(_ id: UInt64, _ generation: Int) {
-        let sink = Sink(output: terminal) { [weak self] code in
+        let sink = Sink(output: terminal, tap: tap) { [weak self] code in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.shellEnded(code, generation) } }
         }
         let context = Unmanaged.passRetained(sink)
         let attached = ayah_shell_attach(id, context.toOpaque(), { context, bytes, count in
             guard let context, let bytes else { return }
-            Unmanaged<Sink>.fromOpaque(context).takeUnretainedValue().output.receive(Data(bytes: bytes, count: count))
+            let sink = Unmanaged<Sink>.fromOpaque(context).takeUnretainedValue()
+            let data = Data(bytes: bytes, count: count)
+            sink.output.receive(data)
+            sink.tap.consume(data)
         }, { context, code in
             guard let context else { return }
             Unmanaged<Sink>.fromOpaque(context).takeRetainedValue().onExit(code)
@@ -139,6 +204,8 @@ final class TerminalPane: NSObject, Identifiable {
         port.shell = id
         state = .running
         startedAt = .now
+        tap.reset()
+        echo.reset()
         // La fenêtre a pu changer de taille pendant l'ouverture du shell.
         if let viewport { port.resize(viewport) }
     }
@@ -177,14 +244,53 @@ final class TerminalPane: NSObject, Identifiable {
         port.shell = 0
         for waiter in sizeWaiters { waiter.resume() }
         sizeWaiters = []
-        view.removeFromSuperview()
+        stopRecording()
+        echo.reset()
+        container.removeFromSuperview()
     }
 
     private func didResize(_ viewport: InMemoryTerminalViewport) {
         guard viewport.columns > 0, viewport.rows > 0 else { return }
         self.viewport = viewport
+        echo.reset()
+        tap.recorder?.resize(columns: Int(viewport.columns), rows: Int(viewport.rows))
         for waiter in sizeWaiters { waiter.resume() }
         sizeWaiters = []
+    }
+
+    // MARK: Écho prédictif
+
+    private func didType(_ data: Data) {
+        let latency = session.latency ?? 0
+        let isUseful = switch Preferences.shared.predictiveEcho {
+        case "always": true
+        case "never": false
+        default: latency >= 30
+        }
+        guard isUseful, state == .running, !tap.isAlternateScreen else { return echo.reset() }
+        echo.latency = latency
+        echo.typed(data)
+    }
+
+    // MARK: Enregistrement
+
+    func startRecording(title: String) {
+        guard !isRecording, let viewport else { return }
+        do {
+            tap.recorder = try Recorder(
+                url: Recording.newURL(for: title), title: title, columns: Int(viewport.columns), rows: Int(viewport.rows),
+                screen: terminal.readViewportText() ?? ""
+            )
+            (isRecording, recordingError) = (true, nil)
+        } catch { recordingError = error.localizedDescription }
+    }
+
+    func stopRecording() {
+        guard isRecording else { return }
+        let recorder = tap.recorder
+        tap.recorder = nil
+        recorder?.stop()
+        isRecording = false
     }
 
     // MARK: Actions
@@ -211,11 +317,40 @@ final class TerminalPane: NSObject, Identifiable {
     }
 }
 
-extension TerminalPane: TerminalSurfaceTitleDelegate, TerminalSurfaceFocusDelegate, TerminalSurfaceBellDelegate,
+extension TerminalPane: PredictiveEcho.Screen {
+    var columns: Int { Int(viewport?.columns ?? 0) }
+
+    /// Case du curseur, déduite de la position que libghostty donne aux méthodes de saisie.
+    var cursor: PredictiveEcho.Cell? {
+        let cell = overlay.cellSize
+        guard surface != nil, let window = view.window, cell.width > 0, cell.height > 0 else { return nil }
+        let point = view.convert(window.convertPoint(fromScreen: view.firstRect(forCharacterRange: NSRange(), actualRange: nil).origin), from: nil)
+        let column = Int(((point.x - Preferences.terminalPadding.x) / cell.width + 0.01).rounded(.down))
+        let row = Int(((view.bounds.height - point.y - Preferences.terminalPadding.y) / cell.height).rounded()) - 1
+        guard row >= 0, column >= 0, row < Int(viewport?.rows ?? 0), column <= columns else { return nil }
+        return .init(row: row, column: column)
+    }
+
+    func character(at cell: PredictiveEcho.Cell) -> Character {
+        let lines = (terminal.readViewportText() ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.indices.contains(cell.row) else { return " " }
+        // libghostty retire les espaces en fin de ligne.
+        return lines[cell.row].dropFirst(cell.column).first ?? " "
+    }
+}
+
+extension TerminalPane: TerminalSurfaceTitleDelegate, TerminalSurfaceFontSizeDelegate, TerminalSurfaceGridResizeDelegate, TerminalSurfaceFocusDelegate, TerminalSurfaceBellDelegate,
     TerminalSurfaceSearchDelegate, TerminalSurfaceLifecycleDelegate, TerminalSurfaceOpenURLHandlingDelegate,
     TerminalSurfaceClipboardConfirmationDelegate
 {
     func terminalDidChangeTitle(_ title: String) { self.title = title }
+    func terminalDidResize(_ size: TerminalGridMetrics) {
+        let scale = view.window?.backingScaleFactor ?? 2
+        overlay.cellSize = CGSize(width: Double(size.cellWidthPixels) / scale, height: Double(size.cellHeightPixels) / scale)
+        echo.reset()
+    }
+
+    func terminalDidChangeFontSize(_ fontSize: Float) { overlay.fontSize = CGFloat(fontSize) }
     func terminalDidChangeFocus(_ focused: Bool) { if focused { onFocus?() } }
     func terminalDidRingBell() { if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) } }
     func terminalDidStartSearch(needle: String?) { isSearching = true }

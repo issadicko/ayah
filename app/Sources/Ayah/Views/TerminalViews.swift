@@ -67,10 +67,10 @@ private struct TerminalHost: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ container: NSView, context: Context) {
-        guard pane.view.superview !== container else { return }
-        pane.view.frame = container.bounds
-        pane.view.autoresizingMask = [.width, .height]
-        container.addSubview(pane.view)
+        guard pane.container.superview !== container else { return }
+        pane.container.frame = container.bounds
+        pane.container.autoresizingMask = [.width, .height]
+        container.addSubview(pane.container)
         if context.environment.isFocusedPane { pane.focus() }
     }
 }

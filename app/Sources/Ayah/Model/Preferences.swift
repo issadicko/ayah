@@ -6,6 +6,8 @@ import SwiftUI
 final class Preferences {
     static let shared = Preferences()
 
+    nonisolated static let terminalPadding = (x: 12.0, y: 8.0)
+
     private let defaults = UserDefaults.standard
 
     var fontFamily: String { didSet { save("fontFamily", fontFamily) } }
@@ -17,6 +19,8 @@ final class Preferences {
     var optionAsMeta: Bool { didSet { save("optionAsMeta", optionAsMeta) } }
     var appearance: String { didSet { save("appearance", appearance); applyAppearance() } }
     var requireTouchID: Bool { didSet { save("requireTouchID", requireTouchID) } }
+    /// `auto`, `always` ou `never`.
+    var predictiveEcho: String { didSet { save("predictiveEcho", predictiveEcho) } }
     var autoReconnect: Bool { didSet { save("autoReconnect", autoReconnect) } }
 
     /// Tous les terminaux partagent ce contrôleur : un réglage s'applique partout à la fois.
@@ -35,6 +39,7 @@ final class Preferences {
         optionAsMeta = d.bool(forKey: "optionAsMeta")
         appearance = d.string(forKey: "appearance") ?? "system"
         requireTouchID = d.bool(forKey: "requireTouchID")
+        predictiveEcho = d.string(forKey: "predictiveEcho") ?? "auto"
         autoReconnect = d.object(forKey: "autoReconnect") as? Bool ?? true
     }
 
@@ -70,9 +75,9 @@ final class Preferences {
             b.withFontSize(Float(fontSize))
             b.withCursorStyle(TerminalCursorStyle(rawValue: cursor) ?? .bar)
             b.withCursorStyleBlink(cursorBlink)
-            b.withWindowPaddingX(12)
-            b.withWindowPaddingY(8)
-            b.withCustom("window-padding-balance", "true")
+            // Marges fixes : l'écho prédictif en déduit la case du curseur.
+            b.withWindowPaddingX(Int(Self.terminalPadding.x))
+            b.withWindowPaddingY(Int(Self.terminalPadding.y))
             b.withCustom("scrollback-limit", "50000000")
             b.withCustom("macos-option-as-alt", optionAsMeta ? "true" : "false")
             b.withCustom("clipboard-read", "deny")

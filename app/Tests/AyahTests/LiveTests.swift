@@ -13,6 +13,7 @@ final class LiveTests: XCTestCase {
     private var store: Store!
     private var workspace: Workspace!
     private var window: NSWindow!
+    private var proxy: Process?
 
     override func setUp() async throws {
         _ = NSApplication.shared
@@ -43,6 +44,7 @@ final class LiveTests: XCTestCase {
     override func tearDown() async throws {
         for tab in workspace.tabs { workspace.close(tab) }
         window.close()
+        proxy?.terminate()
         stopServer()
         try? FileManager.default.removeItem(at: directory)
     }
@@ -82,6 +84,49 @@ final class LiveTests: XCTestCase {
         return host
     }
 
+    /// Relais TCP qui retarde chaque sens de 60 ms, comme un serveur à 120 ms.
+    private func startSlowProxy() throws -> UInt16 {
+        let listen = port - 2
+        let script = """
+        import socket, sys, threading, time, queue
+        def pump(a, b):
+            q = queue.Queue()
+            def out():
+                while True:
+                    at, data = q.get()
+                    time.sleep(max(0, at - time.time()))
+                    try: b.sendall(data)
+                    except OSError: return
+                    if not data: return
+            threading.Thread(target=out, daemon=True).start()
+            while True:
+                try: data = a.recv(65536)
+                except OSError: data = b''
+                q.put((time.time() + 0.06, data))
+                if not data: return
+        s = socket.create_server(('127.0.0.1', int(sys.argv[1])))
+        while True:
+            c, _ = s.accept()
+            u = socket.create_connection(('127.0.0.1', int(sys.argv[2])))
+            for x in (c, u): x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            threading.Thread(target=pump, args=(c, u), daemon=True).start()
+            threading.Thread(target=pump, args=(u, c), daemon=True).start()
+        """
+        proxy = try Process.run(URL(fileURLWithPath: "/usr/bin/python3"), arguments: ["-c", script, "\(listen)", "\(port)"])
+        for _ in 0..<50 {
+            let probe = try Process.run(URL(fileURLWithPath: "/usr/bin/nc"), arguments: ["-z", "127.0.0.1", "\(listen)"])
+            probe.waitUntilExit()
+            if probe.terminationStatus == 0 { return listen }
+            usleep(100_000)
+        }
+        XCTFail("le relais n'a pas démarré")
+        return listen
+    }
+
+    private func type(_ text: String, in pane: TerminalPane) {
+        for character in text { pane.view.sendKey(TerminalKeyPress(typing: character)!) }
+    }
+
     private func wait(_ what: String, seconds: Double = 8, _ condition: () -> Bool) async throws {
         let end = Date.now.addingTimeInterval(seconds)
         while !condition() {
@@ -104,8 +149,8 @@ final class LiveTests: XCTestCase {
     }
 
     private func show(_ pane: TerminalPane) {
-        pane.view.frame = window.contentView!.bounds
-        window.contentView!.addSubview(pane.view)
+        pane.container.frame = window.contentView!.bounds
+        window.contentView!.addSubview(pane.container)
         window.orderFrontRegardless()
         pane.view.acquireProgrammaticFocus()
     }
@@ -180,6 +225,55 @@ final class LiveTests: XCTestCase {
         try await wait("coupure") { !pane.session.isConnected }
         try startServer()
         try await wait("retour", seconds: 15) { pane.state == .running }
+    }
+
+    func testPredictiveEchoShowsTextEarlyAndNeverAPassword() async throws {
+        var host = makeHost(command: "printf 'A> '; read a; stty -echo; printf 'P> '; read b; stty echo; printf '<%s>\\nB> ' $b; read c; exec sleep 60")
+        host.port = try startSlowProxy()
+        store.save(host)
+        let pane = try await open(host)
+        try await wait("latence mesurée") { (pane.session.latency ?? 0) > 100 }
+        try await wait("invite") { text(pane).contains("A>") }
+
+        // Le premier caractère attend la confirmation, les suivants s'affichent tout de suite.
+        type("a", in: pane)
+        try await wait("prédiction") { pane.echo.pending.count == 1 }
+        XCTAssertTrue(pane.echo.visible.isEmpty)
+        try await wait("premier écho confirmé") { pane.echo.isConfident && pane.echo.pending.isEmpty }
+        type("bcd", in: pane)
+        try await wait("prédictions affichées", seconds: 0.08) { pane.echo.visible.count == 3 }
+        XCTAssertEqual(String(pane.echo.visible.map(\.character)), "bcd")
+        XCTAssertFalse(text(pane).contains("bcd"), "le serveur n'a pas encore répondu")
+        try await wait("écho réel") { text(pane).contains("A> abcd") && pane.echo.pending.isEmpty }
+        XCTAssertTrue(pane.echo.isConfident)
+
+        pane.view.sendKey(TerminalKeyPress(.enter))
+        try await wait("invite du mot de passe") { text(pane).contains("P>") }
+        for character in "secret" {
+            type(String(character), in: pane)
+            XCTAssertTrue(pane.echo.visible.isEmpty, "un mot de passe ne s'affiche jamais")
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        pane.view.sendKey(TerminalKeyPress(.enter))
+        try await wait("mot de passe reçu") { text(pane).contains("<secret>") }
+    }
+
+    func testRecordingReplaysWhatTheServerSent() async throws {
+        let pane = try await open(makeHost(command: "echo AVANT; read x; printf 'été \\033[31mrouge\\033[0m\\n'; exec sleep 60"))
+        try await wait("avant") { text(pane).contains("AVANT") }
+        let url = directory.appending(path: "essai.cast")
+        let recorder = try Recorder(url: url, title: "labo", columns: 80, rows: 24, screen: text(pane))
+        pane.tap.recorder = recorder
+        pane.view.sendKey(TerminalKeyPress(.enter))
+        try await wait("rouge") { text(pane).contains("rouge") }
+        pane.tap.recorder = nil
+        recorder.stop()
+        let recording = try XCTUnwrap(Recording(url: url))
+        XCTAssertEqual([recording.title, "\(recording.columns)x\(recording.rows)"], ["labo", "80x24"])
+        let output = try recording.events().map(\.text).joined()
+        XCTAssertTrue(output.contains("AVANT") && output.contains("été \u{1b}[31mrouge"), output)
+        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
     }
 
     func testTunnelOpensOnceAndReturnsAfterAnOutage() async throws {

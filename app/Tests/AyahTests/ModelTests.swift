@@ -90,4 +90,21 @@ final class ModelTests: XCTestCase {
         Secrets.delete(account)
         XCTAssertFalse(Secrets.exists(account))
     }
+
+    func testRecorderKeepsSplitCharactersWhole() throws {
+        XCTAssertEqual(Recorder.completeLength(Data("aé".utf8)), 3)
+        XCTAssertEqual(Recorder.completeLength(Data("aé".utf8).dropLast()), 1)
+        XCTAssertEqual(Recorder.completeLength(Data("🙂".utf8).dropLast()), 0)
+        let url = URL(fileURLWithPath: path + ".cast")
+        let recorder = try Recorder(url: url, title: "t", columns: 80, rows: 24, screen: "")
+        for byte in Data("é🙂\u{1b}[0m".utf8) { recorder.output(Data([byte])) }
+        recorder.stop()
+        XCTAssertEqual(try XCTUnwrap(Recording(url: url)).events().map(\.text).joined(), "é🙂\u{1b}[0m")
+    }
+
+    func testReplayShortensSilences() throws {
+        let url = URL(fileURLWithPath: path + ".cast")
+        try "{\"version\":2,\"width\":80,\"height\":24}\n[1.0,\"o\",\"a\"]\n[61.0,\"o\",\"b\"]\n[61.5,\"o\",\"c\"]\n[62.0,\"o\",\"cou".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try XCTUnwrap(Recording(url: url)).events().map(\.time), [1, 3, 3.5])
+    }
 }
