@@ -26,11 +26,18 @@ struct TabBar: View {
             IconButton(symbol: "plus", help: "Nouvel onglet (⌘T)") { workspace.isPaletteShown = true }
             WindowDragArea()
             if let pane = workspace.currentPane {
+                if pane.shellName != nil, let reason = pane.session.missingPersistence {
+                    Image(systemName: "bolt.slash").font(.system(size: 11)).foregroundStyle(chrome.dim).padding(.trailing, 4)
+                        .help("Une coupure arrêtera les programmes : \(reason).").accessibilityLabel("Session non gardée : \(reason)")
+                }
                 Latency(session: pane.session)
                 RecordButton(pane: pane) { workspace.toggleRecording() }
                 IconButton(symbol: "sparkles", help: "Assistant (⌘J)") { workspace.isAssistantShown.toggle() }
                 IconButton(symbol: "folder", help: "Fichiers du serveur (⌘⇧F)") {
                     if let host = workspace.store.host(pane.hostID) { workspace.openFiles(host) }
+                }
+                IconButton(symbol: "gauge.with.dots.needle.33percent", help: "Tableau de bord du serveur (⌘I)") {
+                    if let host = workspace.store.host(pane.hostID) { workspace.openMonitor(host) }
                 }
                 IconButton(symbol: "rectangle.split.2x1", help: "Diviser à droite (⌘D)") { workspace.split(.horizontal) }
                 IconButton(symbol: "rectangle.split.1x2", help: "Diviser en bas (⌘⇧D)") { workspace.split(.vertical) }
@@ -93,6 +100,7 @@ private struct TabItem: View {
         switch tab.content {
         case .terminals: host?.name ?? "Terminal"
         case .files: host?.name ?? "Fichiers"
+        case .monitor: host?.name ?? "Tableau de bord"
         case .tunnels: "Tunnels"
         case .snippets: "Snippets"
         case .keys: "Clés SSH"
@@ -104,6 +112,7 @@ private struct TabItem: View {
         switch tab.content {
         case .terminals: "terminal"
         case .files: "folder"
+        case .monitor: "gauge.with.dots.needle.33percent"
         case .tunnels: "arrow.left.arrow.right"
         case .snippets: "text.append"
         case .keys: "key"

@@ -176,6 +176,28 @@ final class LinuxTests: XCTestCase {
         XCTAssertTrue(next.isPersistent)
     }
 
+    func testMonitorReadsLinuxAndListsSessions() async throws {
+        let pane = try await open(host)
+        workspace.openMonitor(host)
+        guard case .monitor(let model) = workspace.current!.content else { return XCTFail() }
+        await model.refresh()
+        try await Task.sleep(for: .milliseconds(300))
+        await model.refresh(full: true)
+        let stats = try XCTUnwrap(model.stats, model.error ?? "")
+        XCTAssertTrue(stats.system.hasPrefix("Alpine"), stats.system)
+        XCTAssertNotNil(stats.cpu)
+        XCTAssertGreaterThan(stats.memoryUsed, 1 << 20)
+        XCTAssertEqual(stats.disks.first?.mount, "/")
+        XCTAssertFalse(stats.processes.isEmpty)
+        XCTAssertNil(stats.services)
+        XCTAssertNil(stats.containers)
+        XCTAssertEqual(stats.shells?.first?.id, pane.shellName)
+        XCTAssertEqual(stats.shells?.first?.isAttached, true)
+        XCTAssertEqual(model.history.count, 1)
+        model.endShell(stats.shells![0])
+        try await wait("session terminée") { model.stats?.shells?.isEmpty == true }
+    }
+
     func testStartupCommandWithQuotesAndNormalExit() async throws {
         host.startupCommand = #"printf '%s|' "l'été" "$((6*7))"; read x"#
         store.save(host)

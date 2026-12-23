@@ -50,6 +50,7 @@ struct MainView: View {
                     }
                 }
             case .files(let model): FilesView(model: model).id(tab.id)
+            case .monitor(let model): MonitorView(model: model, workspace: workspace).id(tab.id)
             case .tunnels: TunnelsView(store: workspace.store)
             case .snippets: SnippetsView(workspace: workspace)
             case .keys: KeysView(store: workspace.store)

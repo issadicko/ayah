@@ -99,6 +99,10 @@ struct Commands: SwiftUI.Commands {
                     if let id = workspace.current?.hostID, let host = workspace.store.host(id) { workspace.openFiles(host) }
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("Tableau de bord du serveur") {
+                    if let id = workspace.current?.hostID, let host = workspace.store.host(id) { workspace.openMonitor(host) }
+                }
+                .keyboardShortcut("i")
                 Divider()
                 Button("Assistant") { workspace.isAssistantShown.toggle() }.keyboardShortcut("j")
                 Button(workspace.currentPane?.isRecording == true ? "Arrêter l'enregistrement" : "Enregistrer la session") { workspace.toggleRecording() }

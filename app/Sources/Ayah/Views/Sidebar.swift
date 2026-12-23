@@ -119,6 +119,7 @@ struct Sidebar: View {
     @ViewBuilder private func menu(_ host: Host) -> some View {
         Button("Ouvrir un terminal") { workspace.openTerminal(host) }
         Button("Ouvrir les fichiers") { workspace.openFiles(host) }
+        Button("Ouvrir le tableau de bord") { workspace.openMonitor(host) }
         Divider()
         Button("Modifier…") { workspace.editedHost = host }
         Button("Dupliquer") {

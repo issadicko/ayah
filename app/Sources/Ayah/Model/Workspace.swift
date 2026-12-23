@@ -38,6 +38,7 @@ final class Tab: Identifiable {
     enum Content {
         case terminals(SplitNode)
         case files(FilesModel)
+        case monitor(MonitorModel)
         case tunnels, snippets, keys, recordings
     }
 
@@ -56,6 +57,7 @@ final class Tab: Identifiable {
         switch content {
         case .terminals: focused?.hostID
         case .files(let model): model.hostID
+        case .monitor(let model): model.hostID
         default: nil
         }
     }
@@ -96,6 +98,12 @@ final class Workspace {
         add(Tab(.files(FilesModel(host: host, session: store.session(host.id)))))
     }
 
+    func openMonitor(_ host: Host) {
+        let existing = tabs.first { if case .monitor(let model) = $0.content { model.hostID == host.id } else { false } }
+        if let existing { selectedID = existing.id; return }
+        add(Tab(.monitor(MonitorModel(host: host, session: store.session(host.id)))))
+    }
+
     /// Connexion directe à une adresse tapée. L'hôte est enregistré.
     func quickConnect(_ host: Host) {
         let known = store.hosts.first { $0.endpoint == host.endpoint }
@@ -131,6 +139,7 @@ final class Workspace {
     func close(_ tab: Tab) {
         for pane in tab.panes { pane.close() }
         if case .files(let model) = tab.content { model.close() }
+        if case .monitor(let model) = tab.content { model.stop() }
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs.remove(at: index)
         if selectedID == tab.id { selectedID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id }
