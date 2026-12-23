@@ -1,0 +1,5 @@
+module ayah_coreFFI {
+    header "ayah_coreFFI.h"
+    header "ayah_shell.h"
+    export *
+}

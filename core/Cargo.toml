@@ -1,0 +1,32 @@
+[package]
+name = "ayah_core"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+async-trait = "0.1"
+log = "0.4"
+russh = "0.67.1"
+russh-sftp = "4.0.0"
+thiserror = "2"
+tokio = { version = "1.55", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "fs", "process"] }
+uniffi = "0.33"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
