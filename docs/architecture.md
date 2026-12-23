@@ -1,0 +1,90 @@
+# Architecture
+
+## Vue d'ensemble
+
+```
+Interface SwiftUI ── libghostty (affichage, clavier)
+       │                     │
+       │ UniFFI              │ fonctions C
+       ▼                     ▼
+        Moteur Rust (russh, Tokio)
+                  │
+                  ▼
+               serveur
+```
+
+| Dossier | Rôle |
+|---|---|
+| `core/src/conn.rs` | Connexion, rebonds, clé du serveur, authentification |
+| `core/src/shell.rs` | Terminal distant et fonctions C |
+| `core/src/sftp.rs` | Fichiers et transferts |
+| `core/src/forward.rs` | Tunnels |
+| `core/src/hostkeys.rs` | Lecture et écriture de `known_hosts` |
+| `core/src/keys.rs` | Création et installation de clés |
+| `core/src/sshconfig.rs` | Import de `~/.ssh/config` |
+| `app/Sources/AyahCore` | Liaisons Swift générées par UniFFI, à ne pas modifier |
+| `app/Sources/CAyah` | En-têtes C du moteur |
+| `app/Sources/Ayah/Model` | Hôtes, sessions, onglets, transferts |
+| `app/Sources/Ayah/Views` | Interface |
+
+## Trajet d'une frappe
+
+1. libghostty traduit la touche en octets.
+2. `ShellPort` passe ces octets à `ayah_shell_write`, sur le thread principal.
+3. Une tâche Tokio les envoie au serveur.
+4. L'écho revient sur un thread réseau, qui appelle `on_data`.
+5. libghostty analyse l'écho et le dessine.
+
+Les octets du terminal passent par des fonctions C, car UniFFI les copierait plusieurs fois. Les autres appels passent par UniFFI, plus simple à maintenir.
+
+`TCP_NODELAY` est actif. Sans lui, macOS retiendrait certaines frappes pour les grouper.
+
+## Choix techniques
+
+**Une connexion par hôte.** `HostSession` partage une connexion entre les terminaux, les fichiers et les tunnels d'un hôte. Un deuxième onglet s'ouvre sans nouvelle authentification. En contrepartie, `sshd` limite le nombre de sessions par connexion (`MaxSessions`, 10 par défaut).
+
+**Contrôle du débit.** Quand 4 Mo attendent l'affichage, `ayah_shell_pause` suspend la lecture. SSH freine alors le serveur, et la mémoire du Mac reste stable. La lecture reprend sous 1 Mo.
+
+**Vue du terminal conservée.** Chaque `TerminalPane` garde sa vue AppKit. SwiftUI la déplace sans la recréer, donc l'historique survit aux changements d'onglet et aux divisions.
+
+**Reconnexion.** `HostSession` réessaie après 0, 1, 2, 4, 8, 15 puis 30 s. Il s'arrête si l'erreur ne vient pas du réseau. Un shell tué par un signal est aussi rouvert, car un serveur qui redémarre tue les shells avant de couper. Après une veille, il teste la connexion et la remplace si le serveur ne répond pas en 4 s.
+
+**Import par `ssh -G`.** Le moteur lit seulement les noms d'hôtes. OpenSSH calcule leurs réglages, donc `Match` et `Include` gardent leur vrai sens.
+
+**Téléchargements.** Un fichier est écrit sous le nom `.ayah-part`, puis renommé. Une coupure n'abîme pas le fichier existant. Le moteur refuse aussi les noms comme `../x`, qu'un serveur malveillant pourrait annoncer. Un envoi écrit directement dans le fichier distant pour garder ses droits : une coupure peut donc laisser un fichier incomplet sur le serveur.
+
+**SQLite avec une ligne JSON par objet.** L'app garde tout en mémoire. Un nouveau réglage doit être facultatif pour que les anciennes lignes restent lisibles.
+
+**Version figée de libghostty-spm.** Ce paquet tiers modifie Ghostty et change souvent. `app/Package.swift` fixe sa version. Relancez tous les tests avant de la changer.
+
+## Mesures
+
+Mac M4 Pro, `sshd` local, décembre 2026 :
+
+| Mesure | Résultat |
+|---|---|
+| Touche → grille du terminal, médiane | 0,25 à 0,67 ms selon la charge |
+| Écho dans le moteur Rust seul, médiane | 0,08 à 0,13 ms |
+| Envoi SFTP | 216 à 233 Mo/s |
+| Taille de l'app | 21 Mo |
+
+La première ligne s'arrête quand le caractère entre dans la grille. Elle ne compte ni le rafraîchissement de l'écran, ni le réseau. `scripts/test.sh` affiche ces valeurs (lignes `LATENCE` et `SFTP`).
+
+## Modifier l'API Rust
+
+1. Modifiez le code dans `core/src`.
+2. Lancez `scripts/build.sh`. Le script régénère les liaisons Swift.
+3. Si vous changez une fonction C de `shell.rs`, corrigez aussi `app/Sources/CAyah/include/ayah_shell.h` à la main.
+4. Lancez `scripts/test.sh`.
+
+## Essayer sans ses données
+
+```bash
+AYAH_DB=/tmp/ayah.sqlite AYAH_KNOWN_HOSTS=/tmp/ayah-known-hosts build/Ayah.app/Contents/MacOS/Ayah
+```
+
+Le Trousseau reste celui de l'utilisateur.
+
+## Distribuer
+
+`scripts/build.sh` signe l'app pour le Mac qui la construit. Pour la distribuer, passez un certificat Developer ID dans `AYAH_SIGN_ID`, puis faites notariser l'app par Apple.
