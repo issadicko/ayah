@@ -459,6 +459,14 @@ async fn terminal_types_resizes_and_exits() {
 }
 
 #[tokio::test]
+async fn shell_killed_by_a_signal_is_not_a_normal_exit() {
+    let sshd = Sshd::start();
+    let c = sshd.connect().await;
+    let (rx, _) = open_terminal(&c, "kill -9 $$").await;
+    assert_eq!(wait_exit(&rx), -1);
+}
+
+#[tokio::test]
 async fn paused_terminal_stops_the_flood_then_resumes() {
     let sshd = Sshd::start();
     let c = sshd.connect().await;

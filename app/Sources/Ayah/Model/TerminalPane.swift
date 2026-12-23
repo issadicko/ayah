@@ -161,7 +161,9 @@ final class TerminalPane: NSObject, Identifiable {
     }
 
     private func resume() {
-        if case .ended = state { return }
+        // Un shell terminé normalement reste fermé. Un shell tué (-1) revient :
+        // le serveur a pu le tuer plusieurs secondes avant de couper.
+        if case .ended(let code) = state, code >= 0 { return }
         if port.shell != 0 { ayah_shell_close(port.shell); port.shell = 0 }
         // Quitte l'écran alternatif et les modes souris laissés par vim, htop…
         terminal.receive("\u{1b}[?1049l\u{1b}[?1000;1002;1003;1006;2004;1l\u{1b}[?25h\u{1b}[<u\u{1b}[0m\r\n\u{1b}[2m— reconnecté —\u{1b}[0m\r\n")

@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use tokio::sync::{mpsc, oneshot, watch};
 
 pub type DataCallback = extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize);
-/// `code` vaut -1 si la connexion a coupé sans code de sortie.
+/// `code` vaut -1 si le shell n'a pas donné de code : coupure ou signal.
 pub type ExitCallback = extern "C" fn(ctx: *mut c_void, code: i32);
 
 enum Command {
@@ -138,7 +138,8 @@ async fn pump(
                     (sink.on_data)(sink.ctx as *mut c_void, data.as_ptr(), data.len())
                 }
                 ChannelMsg::ExitStatus { exit_status } => code = exit_status as i32,
-                ChannelMsg::ExitSignal { .. } => code = 128,
+                // Un shell tué par un signal n'est pas une fin voulue : un serveur qui
+                // redémarre tue les shells juste avant de couper. `code` reste à -1.
                 ChannelMsg::Close => break,
                 _ => {}
             }

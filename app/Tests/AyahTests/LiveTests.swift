@@ -167,6 +167,21 @@ final class LiveTests: XCTestCase {
         XCTAssertNil(model.transfers[0].error)
     }
 
+    /// Un serveur qui redémarre tue les shells, puis coupe le réseau un peu après.
+    func testTerminalReturnsWhenTheServerKillsTheShellFirst() async throws {
+        let pane = try await open(makeHost(command: "echo PID=$$.; exec sleep 60"))
+        try await wait("pid") { text(pane).contains(".") && text(pane).contains("PID=") }
+        let pid = text(pane).components(separatedBy: "PID=")[1].prefix { $0.isNumber }
+        try await Task.sleep(for: .seconds(2.1))
+        try run("/bin/kill", ["-9", String(pid)])
+        try await wait("shell mort") { pane.state == .ended(-1) }
+        XCTAssertEqual(workspace.tabs.count, 1, "l'onglet reste ouvert")
+        stopServer()
+        try await wait("coupure") { !pane.session.isConnected }
+        try startServer()
+        try await wait("retour", seconds: 15) { pane.state == .running }
+    }
+
     func testTunnelOpensOnceAndReturnsAfterAnOutage() async throws {
         var host = makeHost(command: "")
         var tunnel = Tunnel()
