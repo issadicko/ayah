@@ -112,4 +112,4 @@ Les tests démarrent un `sshd` local, sans droits root. Ils ne modifient ni `~/.
 
 ## Licence
 
-Aucune licence n'est encore choisie. Vous pouvez lire le code, mais sa réutilisation n'est pas autorisée par défaut.
+Ayah est sous [licence MIT](LICENSE). Les bibliothèques utilisées gardent leur propre licence.
