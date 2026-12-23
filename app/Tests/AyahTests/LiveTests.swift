@@ -212,6 +212,20 @@ final class LiveTests: XCTestCase {
         XCTAssertNil(model.transfers[0].error)
     }
 
+    /// Clé de la Secure Enclave, de la création à la connexion.
+    func testEnclaveKeyOpensASession() async throws {
+        try XCTSkipUnless(EnclaveKey.isAvailable)
+        let key = try EnclaveKey(name: "puce", needsPresence: false)
+        store.add(key)
+        let authorized = try String(contentsOfFile: file("user.pub"), encoding: .utf8)
+        try (authorized + key.publicKey + "\n").write(toFile: file("user.pub"), atomically: true, encoding: .utf8)
+        var host = makeHost(command: "echo ok; exec sleep 30")
+        host.keyPaths = [key.path]
+        store.save(host)
+        let pane = try await open(host)
+        try await wait("session ouverte par la puce") { text(pane).contains("ok") }
+    }
+
     private func openFiles(at folder: URL) async throws -> FilesModel {
         workspace.openFiles(makeHost(command: ""))
         guard case .files(let model) = workspace.current!.content else { throw CancellationError() }

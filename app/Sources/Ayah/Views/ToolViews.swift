@@ -291,61 +291,145 @@ struct SnippetsView: View {
 struct KeysView: View {
     let store: Store
     @State private var keys: [KeyInfo] = []
+    @State private var authorities: [HostAuthority] = []
     @State private var isCreating = false
+    @State private var isTrusting = false
+    @State private var deleting: EnclaveKey?
     @State private var message: String?
     @Environment(\.chrome) private var chrome
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Clés SSH", subtitle: "Paires de clés trouvées dans ~/.ssh.") { Button("Nouvelle clé") { isCreating = true } }
-            if let message { Text(message).foregroundStyle(chrome.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.bottom, 10) }
+            PageHeader(title: "Clés SSH", subtitle: "Une clé de la Secure Enclave ne peut pas être copiée hors de ce Mac.") { Button("Nouvelle clé") { isCreating = true } }
+            if let message { Text(message).foregroundStyle(chrome.dim).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.bottom, 10) }
             ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(keys, id: \.path) { key in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(store.enclaveKeys) { key in
+                        row("cpu", key.name, "\(key.needsPresence ? "Secure Enclave, Touch ID" : "Secure Enclave")  \(key.fingerprint)", key.publicKey, key.path) {
+                            Button("Supprimer…") { deleting = key }
+                        }
+                    }
+                    ForEach(keys, id: \.path) { key in row("key", key.name, "\(key.algorithm)  \(key.fingerprint)", key.publicKey, key.path) { EmptyView() } }
+                    if keys.isEmpty, store.enclaveKeys.isEmpty { Text("Aucune clé dans ~/.ssh.").foregroundStyle(chrome.dim).padding(.vertical, 12) }
+
+                    HStack {
+                        Text("Autorités de certification").font(.headline)
+                        Spacer()
+                        Button("Ajouter une autorité") { isTrusting = true }
+                    }
+                    .padding(.top, 30)
+                    Text("Ayah accepte sans question un serveur dont une de ces autorités a signé la clé. Elles sont dans ~/.ssh/known_hosts.")
+                        .foregroundStyle(chrome.dim).padding(.top, 3).padding(.bottom, 8)
+                    ForEach(authorities, id: \.line) { authority in
                         HStack(spacing: 12) {
-                            Image(systemName: "key").foregroundStyle(chrome.dim).frame(width: 26)
+                            Image(systemName: "checkmark.seal").foregroundStyle(chrome.dim).frame(width: 26)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(key.name)
-                                Text("\(key.algorithm)  \(key.fingerprint)").font(.system(size: 11, design: .monospaced)).foregroundStyle(chrome.dim).lineLimit(1).truncationMode(.middle)
+                                Text(authority.hosts)
+                                Text("\(authority.algorithm)  \(authority.fingerprint)").font(.system(size: 11, design: .monospaced)).foregroundStyle(chrome.dim).lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
-                            Button("Copier la clé publique") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(key.publicKey, forType: .string)
-                                message = "Clé publique de \(key.name) copiée."
-                            }
-                            Menu("Installer sur") { ForEach(store.hosts) { host in Button(host.name) { install(key, on: host) } } }.fixedSize().disabled(store.hosts.isEmpty)
+                            Text("ligne \(authority.line)").foregroundStyle(chrome.dim)
                         }
-                        .padding(.vertical, 11)
-                        Rectangle().fill(chrome.line).frame(height: 1)
+                        .padding(.vertical, 9)
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 24).padding(.bottom, 24)
             }
-            .overlay { if keys.isEmpty { Text("Aucune clé dans ~/.ssh.").foregroundStyle(chrome.dim) } }
         }
         .overlay { ForEach(store.activeSessions.filter { $0.question != nil }.prefix(1), id: \.hostID) { QuestionCard(question: $0.question!) } }
-        .onAppear { keys = listKeys() }
-        .sheet(isPresented: $isCreating) { NewKeyView { keys = listKeys(); message = "Clé \($0.name) créée." } }
+        .onAppear(perform: reload)
+        .sheet(isPresented: $isCreating) { NewKeyView(store: store) { reload(); message = "Clé \($0) créée. Installez-la sur un serveur pour l'utiliser." } }
+        .sheet(isPresented: $isTrusting) { NewAuthorityView { reload(); message = "Autorité ajoutée." } }
+        .confirmationDialog("Supprimer la clé « \(deleting?.name ?? "") » ?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Supprimer définitivement", role: .destructive) { [deleting] in if let deleting { store.delete(deleting) } }
+        } message: { Text("Personne ne pourra la recréer. Gardez un autre accès aux serveurs qui l'utilisent.") }
     }
 
-    private func install(_ key: KeyInfo, on host: Host) {
+    private func reload() {
+        keys = listKeys()
+        authorities = listHostAuthorities(knownHostsPath: Preferences.knownHostsPath)
+    }
+
+    private func row(_ symbol: String, _ name: String, _ detail: String, _ publicKey: String, _ path: String, @ViewBuilder more: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).foregroundStyle(chrome.dim).frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    Text(detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(chrome.dim).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer()
+                more()
+                Button("Copier la clé publique") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(publicKey, forType: .string)
+                    message = "Clé publique de \(name) copiée."
+                }
+                Menu("Installer sur") { ForEach(store.hosts) { host in Button(host.name) { install(name, publicKey, path, on: host) } } }.fixedSize().disabled(store.hosts.isEmpty)
+            }
+            .padding(.vertical, 11)
+            Rectangle().fill(chrome.line).frame(height: 1)
+        }
+    }
+
+    private func install(_ name: String, _ publicKey: String, _ path: String, on host: Host) {
         message = "Installation sur \(host.name)…"
         Task {
             do {
-                let added = try await store.session(host.id).connect().installPublicKey(publicKey: key.publicKey)
-                if var host = store.host(host.id), !host.keyPaths.contains(key.path) {
-                    host.keyPaths.append(key.path)
+                let added = try await store.session(host.id).connect().installPublicKey(publicKey: publicKey)
+                if var host = store.host(host.id), !host.keyPaths.contains(path) {
+                    host.keyPaths.append(path)
                     store.save(host)
                 }
-                message = added ? "\(host.name) accepte maintenant la clé \(key.name)." : "\(host.name) avait déjà la clé \(key.name)."
+                message = added ? "\(host.name) accepte maintenant la clé \(name)." : "\(host.name) avait déjà la clé \(name)."
             } catch { message = "\(host.name) : \(error.text)" }
         }
     }
 }
 
+private struct NewAuthorityView: View {
+    let added: () -> Void
+    @State private var hosts = ""
+    @State private var key = ""
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    TextField("Serveurs", text: $hosts, prompt: Text("*.exemple.com, 10.0.0.*"))
+                    TextField("Clé publique", text: $key, prompt: Text("ssh-ed25519 AAAA…"), axis: .vertical).lineLimit(2...4)
+                } footer: {
+                    Text(error ?? "Cette autorité pourra garantir n'importe quel serveur de la liste. Vérifiez sa clé auprès de votre administrateur.")
+                        .foregroundStyle(error == nil ? .secondary : Color.red).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Faire confiance") {
+                    do {
+                        try addHostAuthority(hosts: hosts, publicKey: key, knownHostsPath: Preferences.knownHostsPath)
+                        added()
+                        dismiss()
+                    } catch { self.error = error.text }
+                }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(hosts.isEmpty || key.isEmpty)
+            }
+            .padding(14)
+        }
+        .frame(width: 460, height: 280)
+    }
+}
+
 private struct NewKeyView: View {
-    let created: (KeyInfo) -> Void
+    let store: Store
+    let created: (String) -> Void
+    @State private var usesEnclave = EnclaveKey.isAvailable
+    @State private var needsPresence = true
     @State private var name = "id_ed25519"
     @State private var comment = "\(NSUserName())@\(ProcessInfo.processInfo.hostName)"
     @State private var passphrase = ""
@@ -353,17 +437,26 @@ private struct NewKeyView: View {
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    private var isValid: Bool { !name.isEmpty && !name.contains("/") && !name.hasPrefix(".") && passphrase == again }
+    private var isValid: Bool { usesEnclave ? !name.isEmpty : !name.isEmpty && !name.contains("/") && !name.hasPrefix(".") && passphrase == again }
 
     var body: some View {
         VStack(spacing: 0) {
             Form {
+                if EnclaveKey.isAvailable {
+                    Picker("Emplacement", selection: $usesEnclave) {
+                        Text("Secure Enclave").tag(true)
+                        Text("Fichier dans ~/.ssh").tag(false)
+                    }
+                    .onChange(of: usesEnclave) { name = usesEnclave ? "Clé de ce Mac" : "id_ed25519" }
+                }
                 Section {
-                    TextField("Fichier dans ~/.ssh", text: $name)
-                    TextField("Commentaire", text: $comment)
-                    SecureField("Phrase secrète", text: $passphrase, prompt: Text("Recommandée"))
-                    SecureField("Confirmation", text: $again)
-                } footer: { Text(error ?? (passphrase != again ? "Les deux phrases diffèrent." : "Clé Ed25519. La phrase secrète protège la clé si quelqu'un copie le fichier.")).foregroundStyle(error != nil ? .red : .secondary) }
+                    TextField(usesEnclave ? "Nom" : "Fichier dans ~/.ssh", text: $name)
+                    if usesEnclave { Toggle("Demander Touch ID pour l'utiliser", isOn: $needsPresence) } else {
+                        TextField("Commentaire", text: $comment)
+                        SecureField("Phrase secrète", text: $passphrase, prompt: Text("Recommandée"))
+                        SecureField("Confirmation", text: $again)
+                    }
+                } footer: { Text(error ?? note).foregroundStyle(error != nil ? Color.red : .secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
             }
             .formStyle(.grouped)
             Divider()
@@ -372,7 +465,10 @@ private struct NewKeyView: View {
                 Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Créer") {
                     do {
-                        created(try generateKey(path: "~/.ssh/\(name)", comment: comment, passphrase: passphrase.isEmpty ? nil : passphrase))
+                        if usesEnclave { store.add(try EnclaveKey(name: name, needsPresence: needsPresence)) } else {
+                            _ = try generateKey(path: "~/.ssh/\(name)", comment: comment, passphrase: passphrase.isEmpty ? nil : passphrase)
+                        }
+                        created(name)
                         dismiss()
                     } catch { self.error = error.text }
                 }
@@ -380,6 +476,12 @@ private struct NewKeyView: View {
             }
             .padding(14)
         }
-        .frame(width: 420, height: 290)
+        .frame(width: 440, height: 340)
+        .onAppear { if usesEnclave { name = "Clé de ce Mac" } }
+    }
+
+    private var note: String {
+        if usesEnclave { return "La clé reste dans la puce de ce Mac et disparaît avec lui. Gardez un autre accès à vos serveurs. Il faut OpenSSH 5.7 ou plus sur le serveur." }
+        return passphrase != again ? "Les deux phrases diffèrent." : "Clé Ed25519. La phrase secrète protège la clé si quelqu'un copie le fichier."
     }
 }

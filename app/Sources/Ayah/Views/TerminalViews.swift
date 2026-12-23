@@ -246,6 +246,9 @@ private struct QuestionView: View {
                 : "Comparez l'empreinte avec celle donnée par l'administrateur ou l'hébergeur.")
                 .foregroundStyle(info.knownWithOtherType ? chrome.yellow : chrome.dim)
                 .fixedSize(horizontal: false, vertical: true)
+            if let problem = info.certificateProblem {
+                Text("Le certificat du serveur n'est pas valable : \(problem).").foregroundStyle(chrome.yellow).fixedSize(horizontal: false, vertical: true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(info.algorithm).foregroundStyle(chrome.dim)
                 Text(info.fingerprint).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)

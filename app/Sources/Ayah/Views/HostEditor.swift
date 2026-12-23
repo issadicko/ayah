@@ -31,12 +31,15 @@ struct HostEditor: View {
                     ForEach(host.keyPaths, id: \.self) { path in
                         LabeledContent("Clé") {
                             HStack {
-                                Text((path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                                Text(keyName(path)).lineLimit(1).truncationMode(.middle)
                                 Button("Retirer", systemImage: "minus.circle") { host.keyPaths.removeAll { $0 == path } }.labelStyle(.iconOnly).buttonStyle(.borderless)
                             }
                         }
                     }
                     Menu("Ajouter une clé") {
+                        ForEach(store.enclaveKeys.filter { !host.keyPaths.contains($0.path) }) { key in
+                            Button("\(key.name) (Secure Enclave)") { host.keyPaths.append(key.path) }
+                        }
                         ForEach(keys.filter { !host.keyPaths.contains($0.path) }, id: \.path) { key in
                             Button(key.name) { host.keyPaths.append(key.path) }
                         }
@@ -61,6 +64,8 @@ struct HostEditor: View {
                             Button(other.name) { host.jumpIDs.append(other.id) }
                         }
                     }
+                    TextField("Agent SSH", text: Binding(get: { host.agentSocket ?? "" }, set: { host.agentSocket = $0.isEmpty ? nil : $0 }), prompt: Text("Celui de macOS"))
+                        .help("Socket d'un autre agent, par exemple celui qui gère votre YubiKey")
                     TextField("ProxyCommand", text: Binding(get: { host.proxyCommand ?? "" }, set: { host.proxyCommand = $0.isEmpty ? nil : $0 }), prompt: Text("Facultatif"))
                 }
                 Section("Organisation") {
@@ -91,6 +96,11 @@ struct HostEditor: View {
             hadPassword = Secrets.exists(Secrets.passwordAccount(host))
             keys = listKeys()
         }
+    }
+
+    private func keyName(_ path: String) -> String {
+        guard EnclaveKey.id(from: path) != nil else { return (path as NSString).abbreviatingWithTildeInPath }
+        return store.enclaveKey(path).map { "\($0.name) (Secure Enclave)" } ?? "Clé d'un autre Mac"
     }
 
     private func chooseKey() {
