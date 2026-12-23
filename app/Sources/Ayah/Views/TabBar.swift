@@ -27,6 +27,8 @@ struct TabBar: View {
             WindowDragArea()
             if let pane = workspace.currentPane {
                 Latency(session: pane.session)
+                RecordButton(pane: pane) { workspace.toggleRecording() }
+                IconButton(symbol: "sparkles", help: "Assistant (⌘J)") { workspace.isAssistantShown.toggle() }
                 IconButton(symbol: "folder", help: "Fichiers du serveur (⌘⇧F)") {
                     if let host = workspace.store.host(pane.hostID) { workspace.openFiles(host) }
                 }
@@ -39,6 +41,28 @@ struct TabBar: View {
     }
 
     private var tabsWidth: CGFloat { CGFloat(workspace.tabs.count) * 174 }
+}
+
+private struct RecordButton: View {
+    let pane: TerminalPane
+    let action: () -> Void
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        if pane.isRecording {
+            Button(action: action) {
+                HStack(spacing: 5) {
+                    Circle().fill(chrome.red).frame(width: 7, height: 7)
+                    Text("Enregistrement").font(.system(size: 11))
+                }
+                .padding(.horizontal, 7).frame(height: 22)
+                .background(chrome.red.opacity(0.15), in: .rect(cornerRadius: 6))
+            }
+            .buttonStyle(.plain).fixedSize().help("Arrêter l'enregistrement (⌘⇧R)")
+        } else {
+            IconButton(symbol: pane.recordingError == nil ? "record.circle" : "exclamationmark.circle", help: pane.recordingError ?? "Enregistrer la session (⌘⇧R)", action: action)
+        }
+    }
 }
 
 private struct Latency: View {
@@ -72,6 +96,7 @@ private struct TabItem: View {
         case .tunnels: "Tunnels"
         case .snippets: "Snippets"
         case .keys: "Clés SSH"
+        case .recordings: "Enregistrements"
         }
     }
 
@@ -82,6 +107,7 @@ private struct TabItem: View {
         case .tunnels: "arrow.left.arrow.right"
         case .snippets: "text.append"
         case .keys: "key"
+        case .recordings: "record.circle"
         }
     }
 

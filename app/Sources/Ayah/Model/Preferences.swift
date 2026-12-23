@@ -19,6 +19,9 @@ final class Preferences {
     var optionAsMeta: Bool { didSet { save("optionAsMeta", optionAsMeta) } }
     var appearance: String { didSet { save("appearance", appearance); applyAppearance() } }
     var requireTouchID: Bool { didSet { save("requireTouchID", requireTouchID) } }
+    var assistantModel: String { didSet { save("assistantModel", assistantModel) } }
+    /// Joindre l'écran du terminal aux questions : à activer par l'utilisateur.
+    var assistantSendsScreen: Bool { didSet { save("assistantSendsScreen", assistantSendsScreen) } }
     /// `auto`, `always` ou `never`.
     var predictiveEcho: String { didSet { save("predictiveEcho", predictiveEcho) } }
     var autoReconnect: Bool { didSet { save("autoReconnect", autoReconnect) } }
@@ -39,6 +42,8 @@ final class Preferences {
         optionAsMeta = d.bool(forKey: "optionAsMeta")
         appearance = d.string(forKey: "appearance") ?? "system"
         requireTouchID = d.bool(forKey: "requireTouchID")
+        assistantModel = d.string(forKey: "assistantModel") ?? "claude-opus-5-6"
+        assistantSendsScreen = d.bool(forKey: "assistantSendsScreen")
         predictiveEcho = d.string(forKey: "predictiveEcho") ?? "auto"
         autoReconnect = d.object(forKey: "autoReconnect") as? Bool ?? true
     }

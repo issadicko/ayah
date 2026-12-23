@@ -81,7 +81,11 @@ struct Recording: Identifiable {
     let size: UInt64
     var id: URL { url }
 
-    static var folder: URL { URL.applicationSupportDirectory.appending(path: "Ayah/Enregistrements") }
+    /// À côté de la base : une base d'essai garde aussi ses enregistrements à part.
+    static var folder: URL {
+        let database = ProcessInfo.processInfo.environment["AYAH_DB"].map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+        return (database ?? URL.applicationSupportDirectory.appending(path: "Ayah")).appending(path: "Enregistrements")
+    }
 
     static func newURL(for name: String) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -107,6 +111,18 @@ struct Recording: Identifiable {
         date = Date(timeIntervalSince1970: header["timestamp"] as? Double ?? 0)
         (columns, rows) = (width, height)
         size = (try? handle.seekToEnd()) ?? 0
+    }
+
+    /// Plus grande taille atteinte : la fenêtre a pu changer pendant l'enregistrement.
+    func largestGrid() throws -> (columns: Int, rows: Int) {
+        var grid = (columns: columns, rows: rows)
+        for line in try Data(contentsOf: url).split(separator: 10).dropFirst() {
+            guard let item = try? JSONSerialization.jsonObject(with: line) as? [Any], item.count == 3,
+                  item[1] as? String == "r", let size = item[2] as? String else { continue }
+            let numbers = size.split(separator: "x").compactMap { Int($0) }.filter { (1...1000).contains($0) }
+            if numbers.count == 2 { grid = (max(grid.columns, numbers[0]), max(grid.rows, numbers[1])) }
+        }
+        return grid
     }
 
     /// Événements affichables. Un silence de plus de 2 s est ramené à 2 s.

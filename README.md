@@ -4,7 +4,7 @@ Ayah est un client SSH natif pour Mac. Il réunit les terminaux, les fichiers, l
 
 Le moteur SSH est écrit en Rust. L'interface est en SwiftUI. Le terminal utilise [libghostty](https://github.com/Lakr233/libghostty-spm), le moteur de Ghostty, qui dessine le texte avec le GPU.
 
-**État : version 0.1.** Les tests passent contre un `sshd` local. L'app a encore peu servi sur de vrais serveurs.
+**État : version 0.2.** Les tests passent contre un `sshd` local. L'app a encore peu servi sur de vrais serveurs.
 
 ## Fonctions
 
@@ -15,6 +15,10 @@ Le moteur SSH est écrit en Rust. L'interface est en SwiftUI. Le terminal utilis
 - **Tunnels** : local (`-L`), distant (`-R`) et proxy SOCKS5 (`-D`).
 - **Snippets** : une commande enregistrée, lancée sur un ou plusieurs serveurs.
 - **Clés** : création de clés Ed25519 et installation sur un serveur.
+- **Écho prédictif** : sur un serveur lent, vos frappes s'affichent avant sa réponse.
+- **Enregistrement** : une session se rejoue dans Ayah ou dans [asciinema](https://asciinema.org).
+- **Synchronisation** : vos hôtes et snippets, chiffrés, entre vos Mac.
+- **Assistant** : Claude répond à vos questions et propose des commandes.
 - **Import** : lecture de `~/.ssh/config`, `Include` compris.
 
 ## Installer
@@ -53,6 +57,27 @@ Ayah affiche l'empreinte de la clé du serveur. Comparez-la avec celle de votre 
 
 Une coupure ferme le shell distant, comme avec `ssh`. Pour garder vos programmes, installez tmux sur le serveur. Dans la fiche de l'hôte, cliquez ensuite sur **Garder la session avec tmux**.
 
+### Taper sur un serveur lent
+
+L'écho prédictif démarre quand la latence atteint 30 ms. Après `Entrée` ou une touche de contrôle, Ayah attend que le serveur confirme un premier caractère. Un mot de passe, que le serveur n'affiche pas, n'apparaît donc pas. L'écho s'arrête dans vim, less et les autres programmes plein écran. Le réglage se trouve dans **Réglages › Général**.
+
+### Enregistrer une session
+
+Appuyez sur `⌘⇧R` pour démarrer, puis encore pour arrêter. Le bouton ● en bas à gauche ouvre la liste des enregistrements. Le fichier contient tout ce que le serveur affiche, secrets compris. Il ne contient pas vos frappes.
+
+### Synchroniser plusieurs Mac
+
+1. Ouvrez **Réglages › Synchronisation** sur le premier Mac.
+2. Gardez iCloud Drive ou choisissez un autre dossier partagé (Dropbox, Syncthing).
+3. Tapez une phrase secrète d'au moins 12 caractères.
+4. Répétez avec la même phrase et le même dossier sur l'autre Mac.
+
+Si deux Mac modifient le même hôte, la modification la plus récente gagne. L'heure des deux Mac doit donc être juste. Les mots de passe ne partent que si vous cochez l'option. Les fichiers de clés SSH ne partent jamais.
+
+### Demander à l'assistant
+
+Appuyez sur `⌘J`. L'assistant utilise l'API Claude avec votre clé : Anthropic vous facture l'usage. Le bouton **Insérer** place une commande dans le terminal, et vous la lancez vous-même. Cochez **Joindre l'écran** pour envoyer aussi le texte visible du terminal.
+
 ### Raccourcis
 
 | Raccourci | Action |
@@ -67,6 +92,8 @@ Une coupure ferme le shell distant, comme avec `ssh`. Pour garder vos programmes
 | `⌘1` à `⌘8`, `⌘9` | Onglet 1 à 8, dernier onglet |
 | `⌘F` | Rechercher dans le terminal |
 | `⌘⇧F` | Ouvrir les fichiers du serveur |
+| `⌘J` | Ouvrir ou fermer l'assistant |
+| `⌘⇧R` | Démarrer ou arrêter l'enregistrement |
 | `⌘⇧K` | Effacer le terminal |
 | `⌘⌥S` | Afficher ou masquer les hôtes |
 | `⌘+` / `⌘-` / `⌘0` | Taille du texte |
@@ -80,6 +107,9 @@ Dans la palette, `Entrée` ouvre un terminal et `⌥Entrée` ouvre les fichiers.
 - Ayah refuse les clés marquées `@revoked` dans `known_hosts`.
 - L'option Touch ID est un contrôle fait par l'app. Elle n'ajoute pas de chiffrement à celui du Trousseau.
 - Un serveur ne peut pas lire votre presse-papiers. Il peut y écrire (OSC 52), par exemple quand vous copiez dans vim.
+- La synchronisation chiffre avec AES-256-GCM. La clé vient de votre phrase, avec PBKDF2-SHA256 et 600 000 itérations. Une phrase courte ou connue reste devinable.
+- L'assistant envoie à Anthropic vos questions et, si vous cochez l'option, le texte visible. Vérifiez que l'écran ne montre pas de secret. Avec Claude Opus 5.6, Anthropic conserve les échanges 30 jours.
+- Les enregistrements ne sont pas chiffrés. Seul votre compte macOS peut les lire.
 - Le transfert d'agent est désactivé par défaut. Un administrateur du serveur peut utiliser vos clés pendant qu'il est actif.
 
 ## Limites connues
@@ -89,6 +119,8 @@ Dans la palette, `Entrée` ouvre un terminal et `⌥Entrée` ouvre les fichiers.
 - Un fichier du serveur ne se glisse pas vers le Finder. Utilisez le panneau « Ce Mac ».
 - Le proxy SOCKS5 accepte seulement `CONNECT`, sans mot de passe.
 - L'import ne reprend que les hôtes nommés. Un bloc `Host *` n'est pas un serveur.
+- L'écho prédictif ne couvre ni les emojis ni la dernière colonne.
+- La synchronisation n'a pas été testée entre deux vrais Mac, ni l'assistant avec la vraie API.
 - L'app est en français seulement.
 - La signature est locale : macOS peut redemander l'accès au Trousseau après une reconstruction.
 
@@ -107,7 +139,9 @@ Les tests démarrent un `sshd` local, sans droits root. Ils ne modifient ni `~/.
 | Donnée | Emplacement |
 |---|---|
 | Hôtes et snippets | `~/Library/Application Support/Ayah/ayah.sqlite` |
-| Mots de passe | Trousseau, service `app.ayah.ssh` |
+| Enregistrements | `~/Library/Application Support/Ayah/Enregistrements` |
+| Synchronisation | un fichier `.ayah` chiffré par Mac, dans le dossier choisi |
+| Mots de passe, clé API, phrase de synchronisation | Trousseau, service `app.ayah.ssh` |
 | Clés des serveurs | `~/.ssh/known_hosts` |
 
 ## Licence

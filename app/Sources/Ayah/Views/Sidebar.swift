@@ -35,6 +35,7 @@ struct Sidebar: View {
                 IconButton(symbol: "arrow.left.arrow.right", help: "Tunnels", size: 28) { workspace.open(.tunnels) }
                 IconButton(symbol: "text.append", help: "Snippets", size: 28) { workspace.open(.snippets) }
                 IconButton(symbol: "key", help: "Clés SSH", size: 28) { workspace.open(.keys) }
+                IconButton(symbol: "record.circle", help: "Enregistrements", size: 28) { workspace.open(.recordings) }
                 Spacer()
                 SettingsLink { Image(systemName: "gearshape").font(.system(size: 12, weight: .medium)).frame(width: 28, height: 28).contentShape(.rect) }
                     .buttonStyle(.plain).foregroundStyle(chrome.dim).help("Réglages (⌘,)")

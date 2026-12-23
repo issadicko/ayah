@@ -258,6 +258,24 @@ final class LiveTests: XCTestCase {
         try await wait("mot de passe reçu") { text(pane).contains("<secret>") }
     }
 
+    func testSuggestionsNeverRunByThemselves() async throws {
+        let pane = try await open(makeHost(command: "PS1='$ ' exec /bin/sh -i"))
+        try await wait("invite") { text(pane).contains("$") }
+        XCTAssertFalse(pane.screenText.hasSuffix("\n"))
+        pane.insertSuggestion("echo $((40+2))\n")
+        try await wait("commande insérée") { text(pane).contains("echo $((40+2))") }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(text(pane).contains("42"), text(pane))
+        // Ce shell exécuterait chaque ligne dès le collage : rien ne part sans confirmation.
+        var asked: [String] = []
+        pane.confirmPaste = { asked.append($0); return false }
+        pane.insertSuggestion("echo $((50+5))\necho $((60+6))\n")
+        try await wait("confirmation") { !asked.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(asked, ["echo $((50+5))\necho $((60+6))"])
+        XCTAssertFalse(text(pane).contains("50+5"), text(pane))
+    }
+
     func testRecordingReplaysWhatTheServerSent() async throws {
         let pane = try await open(makeHost(command: "echo AVANT; read x; printf 'été \\033[31mrouge\\033[0m\\n'; exec sleep 60"))
         try await wait("avant") { text(pane).contains("AVANT") }
@@ -274,6 +292,20 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(output.contains("AVANT") && output.contains("été \u{1b}[31mrouge"), output)
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o600)
+    }
+
+    func testPlayerShowsTheEndAndGoesBack() async throws {
+        let url = directory.appending(path: "lecture.cast")
+        let lines = ["{\"version\":2,\"width\":80,\"height\":24}", "[0.1,\"o\",\"debut\\r\\n\"]", "[0.3,\"r\",\"60x24\"]", "[0.5,\"o\",\"fin\\r\\n\"]"]
+        try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let player = try Player(XCTUnwrap(Recording(url: url)))
+        window.contentView!.addSubview(player.view)
+        try await wait("fin de lecture") { !player.isPlaying }
+        try await wait("dernière image") { player.screenText.contains("fin") }
+        XCTAssertTrue(player.screenText.contains("debut"), player.screenText)
+        player.seek(0.2)
+        try await wait("retour en arrière") { player.screenText.contains("debut") && !player.screenText.contains("fin") }
+        player.stop()
     }
 
     func testTunnelOpensOnceAndReturnsAfterAnOutage() async throws {

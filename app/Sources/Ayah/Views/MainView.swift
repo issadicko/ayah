@@ -36,14 +36,24 @@ struct MainView: View {
         )) {} message: { Text(workspace.store.saveError ?? "") }
     }
 
+    private var chromeLine: Color { Chrome(Preferences.shared.theme(dark: colorScheme == .dark)).line }
+
     @ViewBuilder private var content: some View {
         if let tab = workspace.current {
             switch tab.content {
-            case .terminals(let node): SplitView(node: node, tab: tab, workspace: workspace).id(tab.id)
+            case .terminals(let node):
+                HStack(spacing: 0) {
+                    SplitView(node: node, tab: tab, workspace: workspace).id(tab.id)
+                    if workspace.isAssistantShown, let pane = tab.focused {
+                        Rectangle().fill(chromeLine).frame(width: 1)
+                        AssistantPanel(pane: pane) { workspace.isAssistantShown = false }.id(pane.id).frame(width: 340)
+                    }
+                }
             case .files(let model): FilesView(model: model).id(tab.id)
             case .tunnels: TunnelsView(store: workspace.store)
             case .snippets: SnippetsView(workspace: workspace)
             case .keys: KeysView(store: workspace.store)
+            case .recordings: RecordingsView()
             }
         } else {
             Welcome(workspace: workspace)

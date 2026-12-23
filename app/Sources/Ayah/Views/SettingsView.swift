@@ -2,6 +2,19 @@ import GhosttyTheme
 import SwiftUI
 
 struct SettingsView: View {
+    let sync: SyncEngine
+
+    var body: some View {
+        TabView {
+            GeneralSettings().tabItem { Label("Général", systemImage: "gearshape") }
+            SyncSettings(engine: sync).tabItem { Label("Synchronisation", systemImage: "arrow.triangle.2.circlepath") }
+            AssistantSettings().tabItem { Label("Assistant", systemImage: "sparkles") }
+        }
+        .frame(width: 520, height: 560)
+    }
+}
+
+private struct GeneralSettings: View {
     @Bindable var preferences = Preferences.shared
 
     private static let fonts: [String] = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask)
@@ -29,13 +42,17 @@ struct SettingsView: View {
                 Toggle("Option sert de touche Meta", isOn: $preferences.optionAsMeta)
                     .help("Utile pour Emacs. Sur un clavier français, Option ne tapera plus { } [ ] | \\.")
             }
+            Section {
+                Picker("Écho prédictif", selection: $preferences.predictiveEcho) {
+                    Text("Si le serveur est lent").tag("auto"); Text("Toujours").tag("always"); Text("Jamais").tag("never")
+                }
+            } footer: { Text("Affiche vos frappes avant la réponse du serveur. « Si le serveur est lent » l'active à partir de 30 ms.").footnote() }
             Section("Connexions") {
                 Toggle("Reconnecter après une coupure", isOn: $preferences.autoReconnect)
                 Toggle("Demander Touch ID avant d'utiliser un mot de passe enregistré", isOn: $preferences.requireTouchID)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 520)
     }
 }
 
@@ -61,5 +78,12 @@ private struct Swatch: View {
         let chrome = Chrome(theme)
         HStack(spacing: 3) { ForEach(1..<7) { Circle().fill(chrome.palette[$0]).frame(width: 7, height: 7) } }
             .padding(5).background(chrome.background, in: .rect(cornerRadius: 5)).accessibilityHidden(true)
+    }
+}
+
+extension Text {
+    /// Note sous une section de réglages, alignée à gauche.
+    func footnote() -> some View {
+        foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

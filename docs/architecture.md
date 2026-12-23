@@ -57,6 +57,16 @@ Les octets du terminal passent par des fonctions C, car UniFFI les copierait plu
 
 **Version figée de libghostty-spm.** Ce paquet tiers modifie Ghostty et change souvent. `app/Package.swift` fixe sa version. Relancez tous les tests avant de la changer.
 
+## Fonctions de la version 0.2
+
+**Écho prédictif** (`PredictiveEcho.swift`). Un calque dessine les prédictions par-dessus le terminal. Le flux du serveur reste intact, donc une erreur s'efface en vidant le calque. libghostty ne publie pas la position du curseur : Ayah la déduit du rectangle donné aux méthodes de saisie. Une prédiction est confirmée quand le curseur a dépassé sa case et que la case contient le bon caractère.
+
+**Enregistrement** (`Recording.swift`). `OutputTap` copie la sortie sur le thread réseau et une file à part écrit le fichier. Le format est asciicast v2. Un caractère UTF-8 coupé entre deux paquets attend sa suite.
+
+**Synchronisation** (`Vault.swift`, `SyncEngine.swift`). Chaque Mac écrit un seul fichier et lit ceux des autres : le service de partage n'a pas de conflit à résoudre. CloudKit demanderait un compte Apple Developer payant. La table `marks` garde les suppressions, sinon un ancien fichier recréerait un hôte supprimé. Une connexion ne change pas la date d'un hôte.
+
+**Assistant** (`Assistant.swift`). Anthropic ne publie pas de SDK Swift, donc Ayah appelle l'API en HTTP. L'assistant n'a aucun outil : il ne peut rien exécuter. Le texte du terminal est présenté au modèle comme une donnée non fiable.
+
 ## Mesures
 
 Mac M4 Pro, `sshd` local, décembre 2026 :
@@ -88,3 +98,7 @@ Le Trousseau reste celui de l'utilisateur.
 ## Distribuer
 
 `scripts/build.sh` signe l'app pour le Mac qui la construit. Pour la distribuer, passez un certificat Developer ID dans `AYAH_SIGN_ID`, puis faites notariser l'app par Apple.
+
+## Essayer l'assistant sans clé
+
+`AYAH_CLAUDE_URL` remplace l'adresse de l'API par un serveur local. Ayah n'envoie alors pas la vraie clé.

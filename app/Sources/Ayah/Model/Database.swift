@@ -18,6 +18,8 @@ final class Database {
         guard sqlite3_open(path, &db) == SQLITE_OK else { throw failure() }
         try run("PRAGMA journal_mode = WAL")
         try run("CREATE TABLE IF NOT EXISTS items (kind TEXT, id TEXT, json BLOB NOT NULL, updated REAL NOT NULL, PRIMARY KEY (kind, id))")
+        // Éléments supprimés et dates des mots de passe, pour la synchronisation.
+        try run("CREATE TABLE IF NOT EXISTS marks (kind TEXT, id TEXT, updated REAL NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY (kind, id))")
     }
 
     deinit { sqlite3_close(db) }
@@ -38,16 +40,45 @@ final class Database {
         }
     }
 
-    func save<T: Encodable>(_ item: T, kind: String, id: UUID) throws {
+    /// `updated` nil : la ligne garde sa date (dernière utilisation, par exemple).
+    func save<T: Encodable>(_ item: T, kind: String, id: UUID, updated: Double? = Date().timeIntervalSince1970) throws {
         let json = try JSONEncoder().encode(item)
-        let _: [Never] = try query(
-            "INSERT OR REPLACE INTO items (kind, id, json, updated) VALUES (?, ?, ?, ?)",
-            [kind, id.uuidString, json, Date().timeIntervalSince1970]
-        ) { _ in nil }
+        if let updated {
+            try execute("INSERT OR REPLACE INTO items (kind, id, json, updated) VALUES (?, ?, ?, ?)", [kind, id.uuidString, json, updated])
+            try execute("DELETE FROM marks WHERE kind = ? AND id = ?", [kind, id.uuidString])
+        } else {
+            try execute("UPDATE items SET json = ? WHERE kind = ? AND id = ?", [json, kind, id.uuidString])
+        }
     }
 
-    func delete(kind: String, id: UUID) throws {
-        let _: [Never] = try query("DELETE FROM items WHERE kind = ? AND id = ?", [kind, id.uuidString]) { _ in nil }
+    func delete(kind: String, id: UUID, updated: Double = Date().timeIntervalSince1970) throws {
+        try execute("DELETE FROM items WHERE kind = ? AND id = ?", [kind, id.uuidString])
+        try mark(kind: kind, id: id.uuidString, updated: updated, deleted: true)
+    }
+
+    struct Mark { let kind: String, id: String, updated: Double, deleted: Bool }
+
+    func mark(kind: String, id: String, updated: Double, deleted: Bool) throws {
+        try execute("INSERT OR REPLACE INTO marks (kind, id, updated, deleted) VALUES (?, ?, ?, ?)", [kind, id, updated, deleted ? 1.0 : 0.0])
+    }
+
+    func marks() throws -> [Mark] {
+        try query("SELECT kind, id, updated, deleted FROM marks ORDER BY kind, id", []) {
+            Mark(kind: Self.text($0, 0), id: Self.text($0, 1), updated: sqlite3_column_double($0, 2), deleted: sqlite3_column_int($0, 3) != 0)
+        }
+    }
+
+    func dates() throws -> [String: Double] {
+        let rows = try query("SELECT kind, id, updated FROM items", []) { (Self.text($0, 0) + "/" + Self.text($0, 1), sqlite3_column_double($0, 2)) }
+        return Dictionary(uniqueKeysWithValues: rows)
+    }
+
+    private static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
+        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+    }
+
+    private func execute(_ sql: String, _ values: [Any]) throws {
+        let _: [Never] = try query(sql, values) { _ in nil }
     }
 
     private func run(_ sql: String) throws {

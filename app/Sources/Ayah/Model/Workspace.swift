@@ -38,7 +38,7 @@ final class Tab: Identifiable {
     enum Content {
         case terminals(SplitNode)
         case files(FilesModel)
-        case tunnels, snippets, keys
+        case tunnels, snippets, keys, recordings
     }
 
     let id = UUID()
@@ -68,6 +68,7 @@ final class Workspace {
     var selectedID: UUID? { didSet { focusCurrent() } }
     var isPaletteShown = false
     var isSidebarShown = true
+    var isAssistantShown = false { didSet { if !isAssistantShown { focusCurrent() } } }
     var editedHost: Host?
     var isImporting = false
 
@@ -93,17 +94,23 @@ final class Workspace {
         openTerminal(known ?? host)
     }
 
-    enum Tool { case tunnels, snippets, keys }
+    enum Tool { case tunnels, snippets, keys, recordings }
 
     func open(_ tool: Tool) {
         let existing = tabs.first { tab in
             switch (tab.content, tool) {
-            case (.tunnels, .tunnels), (.snippets, .snippets), (.keys, .keys): true
+            case (.tunnels, .tunnels), (.snippets, .snippets), (.keys, .keys), (.recordings, .recordings): true
             default: false
             }
         }
         if let existing { selectedID = existing.id; return }
-        add(Tab(tool == .tunnels ? .tunnels : tool == .snippets ? .snippets : .keys))
+        let content: Tab.Content = switch tool {
+        case .tunnels: .tunnels
+        case .snippets: .snippets
+        case .keys: .keys
+        case .recordings: .recordings
+        }
+        add(Tab(content))
     }
 
     private func add(_ tab: Tab) {
@@ -145,6 +152,11 @@ final class Workspace {
     }
 
     private func focusCurrent() { current?.focused?.focus() }
+
+    func toggleRecording() {
+        guard let pane = currentPane else { return }
+        if pane.isRecording { pane.stopRecording() } else { pane.startRecording(title: store.host(pane.hostID)?.name ?? "Terminal") }
+    }
 
     // MARK: Panneaux
 

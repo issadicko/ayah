@@ -27,7 +27,7 @@ struct HostEditor: View {
                 }
                 Section("Authentification") {
                     SecureField("Mot de passe", text: $password, prompt: Text(hadPassword ? "Enregistré dans le Trousseau" : "Demandé à la connexion"))
-                    if hadPassword { Button("Oublier le mot de passe enregistré") { Secrets.delete(Secrets.passwordAccount(host)); hadPassword = false } }
+                    if hadPassword { Button("Oublier le mot de passe enregistré") { store.forgetPassword(host); hadPassword = false } }
                     ForEach(host.keyPaths, id: \.self) { path in
                         LabeledContent("Clé") {
                             HStack {

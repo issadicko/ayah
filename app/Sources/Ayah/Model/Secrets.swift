@@ -30,11 +30,23 @@ enum Secrets {
             guard allowed == true else { return nil }
             unlockedUntil = .now.addingTimeInterval(600)
         }
+        return readWithoutPrompt(account)
+    }
+
+    static func readWithoutPrompt(_ account: String) -> String? {
         var item: CFTypeRef?
         var request = query(account)
         request[kSecReturnData] = true
         guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    static func modified(_ account: String) -> Date? {
+        var item: CFTypeRef?
+        var request = query(account)
+        request[kSecReturnAttributes] = true
+        guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess else { return nil }
+        return (item as? [CFString: Any])?[kSecAttrModificationDate] as? Date
     }
 
     @discardableResult

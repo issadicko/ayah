@@ -4,16 +4,27 @@ import SwiftUI
 @main
 struct AyahApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var workspace = Workspace(store: Store())
+    @State private var workspace: Workspace
+    @State private var sync: SyncEngine
+
+    init() {
+        let store = Store()
+        _workspace = State(initialValue: Workspace(store: store))
+        _sync = State(initialValue: SyncEngine(store: store))
+    }
 
     var body: some Scene {
         Window("Ayah", id: "main") {
-            MainView(workspace: workspace).onAppear { delegate.workspace = workspace }
+            MainView(workspace: workspace).onAppear {
+                guard delegate.workspace == nil else { return }
+                delegate.workspace = workspace
+                sync.resume()
+            }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 740)
         .commands { Commands(workspace: workspace) }
-        Settings { SettingsView() }
+        Settings { SettingsView(sync: sync) }
     }
 }
 
@@ -82,6 +93,10 @@ struct Commands: SwiftUI.Commands {
                     if let id = workspace.current?.hostID, let host = workspace.store.host(id) { workspace.openFiles(host) }
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+                Divider()
+                Button("Assistant") { workspace.isAssistantShown.toggle() }.keyboardShortcut("j")
+                Button(workspace.currentPane?.isRecording == true ? "Arrêter l'enregistrement" : "Enregistrer la session") { workspace.toggleRecording() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
             }
             .disabled(workspace.currentPane == nil)
         }

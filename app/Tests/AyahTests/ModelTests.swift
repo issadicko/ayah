@@ -104,7 +104,9 @@ final class ModelTests: XCTestCase {
 
     func testReplayShortensSilences() throws {
         let url = URL(fileURLWithPath: path + ".cast")
-        try "{\"version\":2,\"width\":80,\"height\":24}\n[1.0,\"o\",\"a\"]\n[61.0,\"o\",\"b\"]\n[61.5,\"o\",\"c\"]\n[62.0,\"o\",\"cou".write(to: url, atomically: true, encoding: .utf8)
+        try "{\"version\":2,\"width\":80,\"height\":24}\n[1.0,\"o\",\"a\"]\n[61.0,\"o\",\"b\"]\n[61.5,\"o\",\"c\"]\n[61.6,\"r\",\"120x20\"]\n[62.0,\"o\",\"cou".write(to: url, atomically: true, encoding: .utf8)
         XCTAssertEqual(try XCTUnwrap(Recording(url: url)).events().map(\.time), [1, 3, 3.5])
+        let grid = try XCTUnwrap(Recording(url: url)).largestGrid()
+        XCTAssertEqual([grid.columns, grid.rows], [120, 24])
     }
 }

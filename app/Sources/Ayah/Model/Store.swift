@@ -7,6 +7,8 @@ final class Store {
     private(set) var snippets: [Snippet] = []
     /// Erreur d'enregistrement à montrer à l'utilisateur.
     var saveError: String?
+    /// Appelé après chaque modification à synchroniser.
+    @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored private var sessions: [UUID: HostSession] = [:]
     @ObservationIgnored private let database: Database?
@@ -33,7 +35,7 @@ final class Store {
 
     private func persist(_ action: (Database) throws -> Void) {
         guard let database else { return }
-        do { try action(database) } catch { saveError = error.localizedDescription }
+        do { try action(database); onChange?() } catch { saveError = error.localizedDescription }
     }
 
     // MARK: Hôtes
@@ -52,7 +54,7 @@ final class Store {
     func delete(_ host: Host) {
         session(host.id).disconnect()
         sessions[host.id] = nil
-        Secrets.delete(Secrets.passwordAccount(host))
+        forgetPassword(host)
         hosts.removeAll { $0.id == host.id }
         persist { try $0.delete(kind: "host", id: host.id) }
         for var other in hosts where other.jumpIDs.contains(host.id) {
@@ -64,7 +66,17 @@ final class Store {
     func touch(_ id: UUID) {
         guard var host = host(id) else { return }
         host.lastUsed = .now
-        save(host)
+        hosts = hosts.map { $0.id == id ? host : $0 }
+        // Sans nouvelle date : se connecter ici ne doit pas effacer une modification faite ailleurs.
+        persist { try $0.save(host, kind: "host", id: id, updated: nil) }
+    }
+
+    /// Oublie le mot de passe ici et, si la synchronisation les inclut, sur les autres Macs.
+    func forgetPassword(_ host: Host) {
+        let account = Secrets.passwordAccount(host)
+        guard Secrets.exists(account) else { return }
+        Secrets.delete(account)
+        persist { try $0.mark(kind: "password", id: account, updated: Date().timeIntervalSince1970, deleted: true) }
     }
 
     /// Hôtes à traverser, rebonds compris, jusqu'à `id`.
@@ -103,6 +115,87 @@ final class Store {
     func delete(_ snippet: Snippet) {
         snippets.removeAll { $0.id == snippet.id }
         persist { try $0.delete(kind: "snippet", id: snippet.id) }
+    }
+
+    // MARK: Synchronisation
+
+    func exportItems(includingPasswords: Bool) -> [SyncItem] {
+        guard let database, let dates = try? database.dates(), let marks = try? database.marks() else { return [] }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        func item(_ kind: String, _ id: UUID, _ value: some Encodable) -> SyncItem? {
+            guard let updated = dates["\(kind)/\(id.uuidString)"], let json = try? encoder.encode(value) else { return nil }
+            return SyncItem(kind: kind, id: id.uuidString, updated: updated, json: json)
+        }
+        var items = hosts.compactMap { item("host", $0.id, $0.portable) } + snippets.compactMap { item("snippet", $0.id, $0) }
+        items += marks.filter { $0.deleted && ($0.kind != "password" || includingPasswords) }.map { SyncItem(kind: $0.kind, id: $0.id, updated: $0.updated) }
+        guard includingPasswords else { return items.sorted { $0.id < $1.id } }
+        for host in hosts {
+            let account = Secrets.passwordAccount(host)
+            guard let date = passwordDate(account, marks), let password = Secrets.readWithoutPrompt(account) else { continue }
+            items.append(SyncItem(kind: "password", id: account, updated: date, json: Data(password.utf8)))
+        }
+        return items.sorted { ($0.id, $0.kind) < ($1.id, $1.kind) }
+    }
+
+    /// Date de saisie d'un mot de passe. Un mot de passe reçu garde la date de l'autre Mac.
+    private func passwordDate(_ account: String, _ marks: [Database.Mark]) -> Double? {
+        guard let modified = Secrets.modified(account)?.timeIntervalSince1970 else { return nil }
+        guard let mark = marks.first(where: { $0.kind == "password" && $0.id == account && !$0.deleted }),
+              let received = marks.first(where: { $0.kind == "received" && $0.id == account }),
+              modified <= received.updated + 1 else { return modified }
+        return mark.updated
+    }
+
+    /// Fusionne les éléments d'autres Macs. Le plus récent gagne.
+    func apply(_ items: [SyncItem], includingPasswords: Bool) {
+        guard let database, let dates = try? database.dates(), let marks = try? database.marks() else { return }
+        var newest: [String: SyncItem] = [:]
+        for item in items where item.updated > newest["\(item.kind)/\(item.id)"]?.updated ?? 0 { newest["\(item.kind)/\(item.id)"] = item }
+        let deleted = Dictionary(marks.filter(\.deleted).map { ("\($0.kind)/\($0.id)", $0.updated) }, uniquingKeysWith: max)
+        let listener = onChange
+        onChange = nil
+        defer { onChange = listener; sort() }
+        for (key, item) in newest where item.updated > max(dates[key] ?? 0, deleted[key] ?? 0) {
+            let id = UUID(uuidString: item.id)
+            switch (item.kind, item.json) {
+            case ("host", let json?):
+                guard let id, var host = try? JSONDecoder().decode(Host.self, from: json), host.id == id else { continue }
+                host = host.localized
+                host.lastUsed = self.host(id)?.lastUsed
+                hosts.removeAll { $0.id == id }
+                hosts.append(host)
+                persist { try $0.save(host, kind: "host", id: id, updated: item.updated) }
+            case ("snippet", let json?):
+                guard let id, let snippet = try? JSONDecoder().decode(Snippet.self, from: json), snippet.id == id else { continue }
+                snippets.removeAll { $0.id == id }
+                snippets.append(snippet)
+                persist { try $0.save(snippet, kind: "snippet", id: id, updated: item.updated) }
+            case ("host", nil):
+                guard let id else { continue }
+                sessions[id]?.disconnect()
+                sessions[id] = nil
+                hosts.removeAll { $0.id == id }
+                persist { try $0.delete(kind: "host", id: id, updated: item.updated) }
+            case ("snippet", nil):
+                guard let id else { continue }
+                snippets.removeAll { $0.id == id }
+                persist { try $0.delete(kind: "snippet", id: id, updated: item.updated) }
+            case ("password", let json):
+                guard includingPasswords, item.id.hasPrefix("password:"), item.updated > passwordDate(item.id, marks) ?? 0 else { continue }
+                if let json {
+                    Secrets.write(item.id, String(decoding: json, as: UTF8.self))
+                    persist {
+                        try $0.mark(kind: "password", id: item.id, updated: item.updated, deleted: false)
+                        try $0.mark(kind: "received", id: item.id, updated: Date().timeIntervalSince1970, deleted: false)
+                    }
+                } else {
+                    Secrets.delete(item.id)
+                    persist { try $0.mark(kind: "password", id: item.id, updated: item.updated, deleted: true) }
+                }
+            default: continue
+            }
+        }
     }
 
     // MARK: Import

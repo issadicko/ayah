@@ -32,6 +32,22 @@ struct Host: Codable, Identifiable, Hashable {
         }
     }
 
+    /// Version à envoyer aux autres Macs : sans date locale, avec `~` à la place du dossier personnel.
+    var portable: Host {
+        var copy = self
+        copy.lastUsed = nil
+        copy.keyPaths = keyPaths.map { ($0 as NSString).abbreviatingWithTildeInPath }
+        copy.agentSocket = agentSocket.map { ($0 as NSString).abbreviatingWithTildeInPath }
+        return copy
+    }
+
+    var localized: Host {
+        var copy = self
+        copy.keyPaths = keyPaths.map { ($0 as NSString).expandingTildeInPath }
+        copy.agentSocket = agentSocket.map { ($0 as NSString).expandingTildeInPath }
+        return copy
+    }
+
     /// Lit `user@hôte:port`. Renvoie nil si le texte ne ressemble pas à une adresse.
     static func parse(_ text: String) -> Host? {
         var rest = Substring(text.trimmingCharacters(in: .whitespaces))

@@ -97,6 +97,18 @@ final class TerminalPane: NSObject, Identifiable {
     private(set) var isRecording = false
     private(set) var recordingError: String?
 
+    @ObservationIgnored let assistant = Assistant()
+
+    /// Remplacé dans les tests, qui ne doivent ouvrir aucune fenêtre.
+    @ObservationIgnored var confirmPaste: (String) -> Bool = { text in
+        let alert = NSAlert()
+        alert.messageText = "Coller plusieurs lignes ?"
+        alert.informativeText = "Le serveur peut exécuter chaque ligne dès le collage.\n\n" + String(text.prefix(400))
+        alert.addButton(withTitle: "Coller")
+        alert.addButton(withTitle: "Annuler")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     /// Contient le terminal et le calque de l'écho prédictif.
     @ObservationIgnored let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     @ObservationIgnored let tap = OutputTap()
@@ -308,6 +320,16 @@ final class TerminalPane: NSObject, Identifiable {
         focus()
     }
 
+    /// Insère une commande proposée par l'assistant. Une commande de plusieurs lignes
+    /// demande confirmation si le shell risque de l'exécuter dès le collage.
+    func insertSuggestion(_ command: String) {
+        view.pasteWithProtection(text: command.trimmingCharacters(in: .newlines))
+        focus()
+    }
+
+    /// Texte visible, sans les lignes vides du bas.
+    var screenText: String { (terminal.readViewportText() ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
     func search(_ text: String) { perform("search:\(text)") }
 
     func endSearch() {
@@ -368,11 +390,6 @@ extension TerminalPane: TerminalSurfaceTitleDelegate, TerminalSurfaceFontSizeDel
 
     func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
         guard request.kind == .paste else { return request.respond(allow: false) }
-        let alert = NSAlert()
-        alert.messageText = "Coller plusieurs lignes ?"
-        alert.informativeText = "Le serveur peut exécuter chaque ligne dès le collage.\n\n" + String(request.contents.prefix(400))
-        alert.addButton(withTitle: "Coller")
-        alert.addButton(withTitle: "Annuler")
-        request.respond(allow: alert.runModal() == .alertFirstButtonReturn)
+        request.respond(allow: confirmPaste(request.contents))
     }
 }

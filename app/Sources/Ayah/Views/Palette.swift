@@ -50,6 +50,8 @@ struct Palette: View {
             Item(id: "import", symbol: "square.and.arrow.down", title: "Importer ~/.ssh/config", kind: "Action", run: { workspace.isImporting = true }),
             Item(id: "tunnels", symbol: "arrow.left.arrow.right", title: "Tunnels", kind: "Action", run: { workspace.open(.tunnels) }),
             Item(id: "snippets", symbol: "text.append", title: "Snippets", kind: "Action", run: { workspace.open(.snippets) }),
+            Item(id: "recordings", symbol: "record.circle", title: "Enregistrements", kind: "Action", run: { workspace.open(.recordings) }),
+            Item(id: "assistant", symbol: "sparkles", title: "Assistant", kind: "Action", run: { workspace.isAssistantShown = true }),
             Item(id: "keys", symbol: "key", title: "Clés SSH", kind: "Action", run: { workspace.open(.keys) }),
         ]
     }
