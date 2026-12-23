@@ -167,8 +167,10 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "log",
+ "p256",
  "russh",
  "russh-sftp",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",

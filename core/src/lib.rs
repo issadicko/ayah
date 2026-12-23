@@ -13,6 +13,7 @@ mod keys;
 mod sftp;
 mod shell;
 mod sshconfig;
+mod sync;
 
 pub use conn::*;
 pub use error::*;
@@ -22,6 +23,7 @@ pub use keys::*;
 pub use sftp::*;
 pub use shell::*;
 pub use sshconfig::*;
+pub use sync::*;
 
 use std::future::Future;
 use std::sync::OnceLock;

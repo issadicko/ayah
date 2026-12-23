@@ -25,6 +25,8 @@ tokio = { version = "1.55", features = ["rt-multi-thread", "net", "io-util", "sy
 uniffi = "0.33"
 
 [dev-dependencies]
+p256 = { version = "0.14", features = ["ecdsa"] }
+sha2 = "0.11"
 tempfile = "3"
 
 [profile.release]

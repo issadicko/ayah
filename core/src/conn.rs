@@ -5,7 +5,7 @@ use crate::{SshError, on_rt, runtime};
 use russh::client::{self, AuthResult, ChannelOpenHandle, Handle, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::AgentClient;
-use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, load_secret_key};
+use russh::keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, load_secret_key};
 use russh::{Channel, ChannelMsg, ChannelOpenFailure, Disconnect, MethodKind, MethodSet};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -30,6 +30,8 @@ pub struct HostSpec {
     pub host: String,
     pub port: u16,
     pub user: String,
+    /// Clés gardées par l'app (Secure Enclave), essayées en premier.
+    pub app_keys: Vec<AppKey>,
     /// Fichiers de clé privée, essayés dans l'ordre.
     pub key_paths: Vec<String>,
     /// Mot de passe enregistré, s'il existe.
@@ -40,6 +42,14 @@ pub struct HostSpec {
     pub forward_agent: bool,
     /// Commande qui sert de transport. Elle ne compte que pour le premier saut.
     pub proxy_command: Option<String>,
+}
+
+/// Clé ECDSA P-256 dont l'app garde la partie privée.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AppKey {
+    pub id: String,
+    /// Ligne `ecdsa-sha2-nistp256 AAAA…`.
+    pub public_key: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -56,6 +66,8 @@ pub struct HostKeyInfo {
     pub algorithm: String,
     pub fingerprint: String,
     pub known_with_other_type: bool,
+    /// Raison du refus d'un certificat, quand le serveur en présente un.
+    pub certificate_problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -93,6 +105,9 @@ pub trait ConnectionDelegate: Send + Sync {
     async fn confirm_host_key(&self, info: HostKeyInfo) -> bool;
     /// `None` = l'utilisateur annule.
     async fn prompt(&self, prompt: AuthPrompt) -> Option<Vec<String>>;
+    /// Signe `data` avec une clé de l'app. Renvoie r puis s, sur 32 octets chacun.
+    /// `None` = refus de l'utilisateur ou clé absente.
+    async fn sign(&self, key_id: String, data: Vec<u8>) -> Option<Vec<u8>>;
     fn progress(&self, message: String);
     /// Appelé une seule fois, quand la connexion établie tombe ou se ferme.
     fn disconnected(&self, reason: String);
@@ -119,13 +134,30 @@ pub(crate) struct Client {
 impl client::Handler for Client {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
-        let key = key.public_key();
+    async fn check_server_key(&mut self, presented: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
+        let key = presented.public_key();
+        let mut certificate_problem = None;
         let fingerprint = hostkeys::fingerprint(&key);
         let reject = |e: SshError| {
             *self.rejection.lock().unwrap() = Some(e);
             Ok(false)
         };
+        if let PublicKeyOrCertificate::Certificate(cert) = presented {
+            let authority = PublicKey::new(cert.signature_key().clone(), "");
+            if hostkeys::is_revoked(&self.known_hosts, &authority) {
+                return reject(SshError::other(format!(
+                    "L'autorité qui a signé la clé de {} est révoquée dans known_hosts",
+                    self.host
+                )));
+            }
+            if !hostkeys::is_revoked(&self.known_hosts, &key) {
+                match hostkeys::check_certificate(&self.known_hosts, &self.host, self.port, cert) {
+                    Ok(()) => return Ok(true),
+                    // Comme OpenSSH : sans certificat valable, la clé seule doit être connue.
+                    Err(reason) => certificate_problem = Some(reason),
+                }
+            }
+        }
         match hostkeys::check(&self.known_hosts, &self.host, self.port, &key) {
             Ok(Verdict::Known) => Ok(true),
             Ok(Verdict::Changed { line }) => reject(SshError::HostKeyChanged {
@@ -148,6 +180,7 @@ impl client::Handler for Client {
                         algorithm: key.algorithm().to_string(),
                         fingerprint,
                         known_with_other_type: other_types,
+                        certificate_problem,
                     })
                     .await;
                 self.asking.store(false, Ordering::SeqCst);
@@ -370,6 +403,16 @@ async fn connect_chain(
             first.extend(rest);
             preferred.key = Cow::Owned(first);
         }
+        if !hostkeys::authorities(&known_hosts, &spec.host, spec.port).is_empty() {
+            preferred.host_key_certificates = Cow::Owned(
+                preferred
+                    .key
+                    .iter()
+                    .filter(|a| matches!(a, Algorithm::Ed25519 | Algorithm::Ecdsa { .. } | Algorithm::Rsa { hash: Some(_) }))
+                    .cloned()
+                    .collect(),
+            );
+        }
         let mut config = client::Config::default();
         config.client_id = russh::SshId::Standard("SSH-2.0-Ayah_0.1".into());
         config.keepalive_interval = (options.keepalive_secs > 0)
@@ -404,7 +447,7 @@ async fn connect_chain(
         };
 
         delegate.progress(format!("Authentification de {} sur {}", spec.user, spec.host));
-        Authenticator { spec: &spec, delegate: &*delegate, handle: &mut handle }.run().await?;
+        Authenticator { spec: &spec, delegate: &*delegate, handle: &mut handle, hardware_key: None }.run().await?;
         last = Some((spec, handle, remote_targets, ended));
     }
 
@@ -437,6 +480,56 @@ struct Authenticator<'a> {
     spec: &'a HostSpec,
     delegate: &'a dyn ConnectionDelegate,
     handle: &'a mut Handle<Client>,
+    /// Clé `sk-` ignorée : seul un agent sait parler à la clé USB.
+    hardware_key: Option<String>,
+}
+
+/// Fait signer l'app à la place d'un fichier de clé.
+struct AppSigner<'a> {
+    id: String,
+    delegate: &'a dyn ConnectionDelegate,
+}
+
+#[derive(Debug)]
+struct SignRefused;
+
+impl From<russh::SendError> for SignRefused {
+    fn from(_: russh::SendError) -> Self {
+        SignRefused
+    }
+}
+
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u32).to_be_bytes());
+    out.extend(bytes);
+}
+
+/// Entier positif au format SSH : sans zéro inutile, avec un zéro si le bit de signe est pris.
+fn put_mpint(out: &mut Vec<u8>, bytes: &[u8]) {
+    let start = bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len());
+    let mut value = bytes[start..].to_vec();
+    if value.first().is_some_and(|b| b & 0x80 != 0) {
+        value.insert(0, 0);
+    }
+    put(out, &value);
+}
+
+impl russh::Signer for AppSigner<'_> {
+    type Error = SignRefused;
+
+    async fn auth_sign(&mut self, _: &AgentIdentity, _: Option<HashAlg>, mut data: Vec<u8>) -> Result<Vec<u8>, SignRefused> {
+        let raw = self.delegate.sign(self.id.clone(), data.clone()).await.ok_or(SignRefused)?;
+        if raw.len() != 64 {
+            return Err(SignRefused);
+        }
+        let (mut numbers, mut signature) = (Vec::new(), Vec::new());
+        put_mpint(&mut numbers, &raw[..32]);
+        put_mpint(&mut numbers, &raw[32..]);
+        put(&mut signature, b"ecdsa-sha2-nistp256");
+        put(&mut signature, &numbers);
+        put(&mut data, &signature);
+        Ok(data)
+    }
 }
 
 enum Step {
@@ -495,6 +588,11 @@ impl Authenticator<'_> {
                 Step::Continue(m) => methods = m,
             }
         }
+        if let Some(path) = &self.hardware_key {
+            return Err(SshError::other(format!(
+                "{path} est une clé matérielle. Chargez-la dans un agent avec ssh-add, puis indiquez cet agent dans la fiche de l'hôte."
+            )));
+        }
         let names: Vec<&str> = methods.iter().map(Into::into).collect();
         Err(SshError::AuthFailed {
             host: self.spec.host.clone(),
@@ -540,6 +638,22 @@ impl Authenticator<'_> {
         };
         let mut tried: Vec<PublicKey> = Vec::new();
 
+        // 0. Les clés de l'app.
+        for app_key in &self.spec.app_keys {
+            let Ok(public) = PublicKey::from_openssh(&app_key.public_key) else { continue };
+            let mut signer = AppSigner { id: app_key.id.clone(), delegate: self.delegate };
+            if let Ok(result) = self
+                .handle
+                .authenticate_publickey_with(&self.spec.user, public, None, &mut signer)
+                .await
+            {
+                match result.into() {
+                    Step::Done => return Ok(Step::Done),
+                    Step::Continue(m) => *methods = m,
+                }
+            }
+        }
+
         // 1. Les clés choisies pour cet hôte.
         for path in &self.spec.key_paths {
             let path = expand_home(path);
@@ -569,6 +683,10 @@ impl Authenticator<'_> {
                 None => continue,
             };
             let public = key.public_key().clone();
+            if matches!(public.algorithm(), Algorithm::SkEd25519 | Algorithm::SkEcdsaSha2NistP256) {
+                self.hardware_key = Some(path);
+                continue;
+            }
             let key = PrivateKeyWithHashAlg::new(Arc::new(key), self.hash_for(&public).await?);
             let certificate = russh::keys::load_openssh_certificate(format!("{path}-cert.pub")).ok();
             if let Some(cert) = certificate {

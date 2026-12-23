@@ -92,6 +92,7 @@ impl Sshd {
             host: "127.0.0.1".into(),
             port: self.port,
             user: std::env::var("USER").unwrap(),
+            app_keys: vec![],
             key_paths: vec![self.str("user")],
             password: None,
             use_agent: false,
@@ -124,6 +125,8 @@ struct Asker {
     keys: Mutex<Vec<HostKeyInfo>>,
     prompts: Mutex<Vec<AuthPrompt>>,
     lost: Mutex<Vec<String>>,
+    /// Clé P-256 logicielle, à la place de la Secure Enclave.
+    signer: Option<p256::ecdsa::SigningKey>,
 }
 
 impl Asker {
@@ -145,6 +148,12 @@ impl ConnectionDelegate for Asker {
     async fn prompt(&self, prompt: AuthPrompt) -> Option<Vec<String>> {
         self.prompts.lock().unwrap().push(prompt);
         self.answers.lock().unwrap().pop().map(|a| vec![a.to_string()])
+    }
+    async fn sign(&self, key_id: String, data: Vec<u8>) -> Option<Vec<u8>> {
+        use p256::ecdsa::signature::Signer;
+        assert_eq!(key_id, "puce");
+        let signature: p256::ecdsa::Signature = self.signer.as_ref()?.sign(&data);
+        Some(signature.to_bytes().to_vec())
     }
     fn progress(&self, _: String) {}
     fn disconnected(&self, reason: String) {
@@ -308,6 +317,7 @@ mod fake {
 async fn fake_connect(methods: &'static [russh::MethodKind], saved: Option<&str>, asker: Arc<Asker>) -> Result<Arc<Connection>, SshError> {
     let dir = tempfile::tempdir().unwrap();
     let spec = HostSpec {
+        app_keys: vec![],
         host: "127.0.0.1".into(),
         port: fake::serve(methods).await,
         user: "moi".into(),
@@ -698,4 +708,235 @@ async fn imports_ssh_config_with_include() {
     assert_eq!(hosts[1].jumps, ["web"]);
     assert_eq!(hosts[1].forwards[0].bind_port, 5432);
     assert_eq!(hosts[0].key_paths, [p.join("k").to_string_lossy()]);
+}
+
+// ---- Certificats de serveur ----
+
+fn sign_host(sshd: &Sshd, extra: &[&str]) {
+    let ok = Command::new("/usr/bin/ssh-keygen")
+        .args(["-q", "-s", &sshd.str("ca"), "-I", "labo", "-h"])
+        .args(extra)
+        .arg(sshd.path("host.pub"))
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+}
+
+/// Relance sshd avec le certificat `host-cert.pub`.
+fn restart_with_certificate(sshd: &mut Sshd) {
+    let _ = sshd.child.kill();
+    let _ = sshd.child.wait();
+    let config = std::fs::read_to_string(sshd.path("sshd_config")).unwrap();
+    if !config.contains("HostCertificate") {
+        std::fs::write(sshd.path("sshd_config"), format!("HostCertificate {}\n{config}", sshd.str("host-cert.pub"))).unwrap();
+    }
+    sshd.child = Command::new("/usr/sbin/sshd")
+        .args(["-D", "-e", "-f"])
+        .arg(sshd.path("sshd_config"))
+        .stderr(Stdio::from(std::fs::File::create(sshd.path("log")).unwrap()))
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while TcpStream::connect(("127.0.0.1", sshd.port)).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(5), "{}", sshd.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[tokio::test]
+async fn trusted_authority_replaces_the_question() {
+    let mut sshd = Sshd::start();
+    keygen(&sshd.path("ca"), "");
+    let known = Some(sshd.str("known_hosts"));
+    let ca = std::fs::read_to_string(sshd.path("ca.pub")).unwrap();
+    add_host_authority("127.0.0.*".into(), ca.clone(), known.clone()).unwrap();
+    assert_eq!(list_host_authorities(known.clone())[0].hosts, "127.0.0.*");
+    assert!(add_host_authority("".into(), ca.clone(), known.clone()).is_err());
+    assert!(add_host_authority("*".into(), "pas une clé".into(), known.clone()).is_err());
+
+    sign_host(&sshd, &["-n", "127.0.0.1", "-V", "-1h:+1h"]);
+    restart_with_certificate(&mut sshd);
+    let asker = Arc::new(Asker::default());
+    sshd.try_connect(vec![sshd.spec()], asker.clone()).await.unwrap();
+    assert!(asker.keys.lock().unwrap().is_empty(), "l'autorité suffit");
+
+    // Certificat inutilisable : la question revient, avec la raison.
+    for (options, reason) in [
+        (["-n", "autre.exemple.com", "-V", "-1h:+1h"].as_slice(), "ne nomme pas"),
+        (&["-n", "127.0.0.1", "-V", "-2h:-1h"], "expiré"),
+        (&["-V", "-1h:+1h"], "ne nomme pas"),
+    ] {
+        sign_host(&sshd, options);
+        restart_with_certificate(&mut sshd);
+        let asker = Arc::new(Asker::default());
+        let err = sshd.try_connect(vec![sshd.spec()], asker.clone()).await.err().unwrap();
+        assert!(matches!(err, SshError::HostKeyRejected { .. }), "{err}");
+        let keys = asker.keys.lock().unwrap();
+        let problem = keys[0].certificate_problem.clone().unwrap();
+        assert!(problem.contains(reason), "{problem}");
+    }
+
+    // Une autorité révoquée bloque, même si une ligne la dit de confiance.
+    let text = std::fs::read_to_string(sshd.path("known_hosts")).unwrap();
+    std::fs::write(sshd.path("known_hosts"), format!("{text}@revoked * {ca}")).unwrap();
+    let err = sshd.try_connect(vec![sshd.spec()], Asker::yes()).await.err().unwrap();
+    assert!(err.to_string().contains("révoquée"), "{err}");
+}
+
+#[tokio::test]
+async fn certificate_from_another_authority_is_not_trusted() {
+    let mut sshd = Sshd::start();
+    keygen(&sshd.path("ca"), "");
+    let other = std::fs::read_to_string(sshd.path("user.pub")).unwrap();
+    add_host_authority("*".into(), other, Some(sshd.str("known_hosts"))).unwrap();
+    sign_host(&sshd, &["-n", "127.0.0.1"]);
+    restart_with_certificate(&mut sshd);
+    let asker = Arc::new(Asker::default());
+    assert!(sshd.try_connect(vec![sshd.spec()], asker.clone()).await.is_err());
+    assert!(asker.keys.lock().unwrap()[0].certificate_problem.as_ref().unwrap().contains("autorité inconnue"));
+}
+
+// ---- Clés gardées ailleurs que dans un fichier ----
+
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+fn wire(parts: &[&[u8]]) -> Vec<u8> {
+    parts.iter().flat_map(|p| [&(p.len() as u32).to_be_bytes()[..], p].concat()).collect()
+}
+
+fn authorize(sshd: &Sshd, line: &str) {
+    let keys = std::fs::read_to_string(sshd.path("authorized")).unwrap();
+    std::fs::write(sshd.path("authorized"), format!("{keys}{line}\n")).unwrap();
+}
+
+#[tokio::test]
+async fn app_key_signs_and_a_refusal_falls_back_to_files() {
+    let sshd = Sshd::start();
+    // 24 clés : r ou s commence souvent par un bit à 1 ou un octet nul, deux cas à encoder à part.
+    let first = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
+    let point = first.verifying_key().to_sec1_point(false);
+    let line = format!("ecdsa-sha2-nistp256 {}", base64(&wire(&[b"ecdsa-sha2-nistp256", b"nistp256", point.as_bytes()])));
+    authorize(&sshd, &line);
+    let mut spec = sshd.spec();
+    spec.key_paths = vec![];
+    spec.app_keys = vec![AppKey { id: "puce".into(), public_key: line }];
+    for _ in 0..24 {
+        let asker = Arc::new(Asker { accept: true, signer: Some(first.clone()), ..Default::default() });
+        sshd.try_connect(vec![spec.clone()], asker).await.unwrap_or_else(|e| panic!("{e}\n{}", sshd.log()));
+    }
+    // Touch ID refusé : la connexion essaie la clé suivante.
+    spec.key_paths = vec![sshd.str("user")];
+    sshd.try_connect(vec![spec.clone()], Asker::yes()).await.unwrap();
+    spec.key_paths = vec![];
+    let err = sshd.try_connect(vec![spec], Asker::yes()).await.err().unwrap();
+    assert!(matches!(err, SshError::AuthFailed { .. }), "{err}");
+}
+
+/// Imite une clé FIDO : le même format qu'une YubiKey, signé par logiciel.
+#[tokio::test]
+async fn hardware_key_signs_through_an_agent() {
+    use p256::ecdsa::signature::Signer;
+    let sshd = Sshd::start();
+    let secret = p256::ecdsa::SigningKey::from_slice(&[9; 32]).unwrap();
+    let point = secret.verifying_key().to_sec1_point(false);
+    let kind = b"sk-ecdsa-sha2-nistp256@openssh.com";
+    let blob = wire(&[kind, b"nistp256", point.as_bytes(), b"ssh:"]);
+    authorize(&sshd, &format!("sk-ecdsa-sha2-nistp256@openssh.com {}", base64(&blob)));
+    let socket = sshd.path("agent");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let (blob, secret) = (blob.clone(), secret.clone());
+            tokio::spawn(async move {
+                while let Ok(len) = s.read_u32().await {
+                    let mut request = vec![0; len as usize];
+                    s.read_exact(&mut request).await.unwrap();
+                    let answer = if request[0] == 11 {
+                        [&[12, 0, 0, 0, 1][..], &wire(&[&blob, b"cle usb"])].concat()
+                    } else {
+                        let rest = &request[1 + 4 + blob.len()..];
+                        let size = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+                        // authentificateur : sha256(application), présence, compteur, sha256(message)
+                        let signed = [&sha256(b"ssh:")[..], &[1, 0, 0, 0, 5], &sha256(&rest[4..4 + size])].concat();
+                        let sig: p256::ecdsa::Signature = secret.sign(&signed);
+                        let bytes = sig.to_bytes();
+                        let int = |b: &[u8]| if b[0] & 0x80 != 0 { [&[0], b].concat() } else { b.to_vec() };
+                        let numbers = wire(&[&int(&bytes[..32]), &int(&bytes[32..])]);
+                        let signature = [wire(&[kind, &numbers]), vec![1, 0, 0, 0, 5]].concat();
+                        [&[14][..], &wire(&[&signature])].concat()
+                    };
+                    s.write_all(&wire(&[&answer])).await.unwrap();
+                }
+            });
+        }
+    });
+    let mut spec = sshd.spec();
+    spec.key_paths = vec![];
+    spec.use_agent = true;
+    spec.agent_socket = Some(socket.to_string_lossy().into());
+    sshd.try_connect(vec![spec], Asker::yes()).await.unwrap_or_else(|e| panic!("{e}\n{}", sshd.log()));
+}
+
+fn sha256(data: &[u8]) -> Vec<u8> {
+    use p256::ecdsa::signature::digest::Digest;
+    sha2::Sha256::digest(data).to_vec()
+}
+
+// ---- Dossiers synchronisés ----
+
+#[tokio::test]
+async fn folder_sync_both_ways_then_nothing_to_do() {
+    let sshd = Sshd::start();
+    let sftp = sshd.connect().await.open_sftp().await.unwrap();
+    let (local, remote) = (sshd.path("ici"), sshd.path("la-bas"));
+    std::fs::create_dir_all(local.join("src/fond")).unwrap();
+    std::fs::create_dir_all(local.join("node_modules/x")).unwrap();
+    std::fs::create_dir_all(remote.join("vieux")).unwrap();
+    std::fs::write(local.join("src/fond/été.txt"), "un").unwrap();
+    std::fs::write(local.join("run.sh"), "#!/bin/sh").unwrap();
+    std::fs::set_permissions(local.join("run.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(remote.join("vieux/f"), "ancien").unwrap();
+    let (l, r) = (local.to_string_lossy().to_string(), remote.to_string_lossy().to_string());
+    let excludes = vec!["node_modules".to_string()];
+    let run = async |to_server: bool, delete: bool| {
+        let plan = sftp.clone().plan_sync(l.clone(), r.clone(), to_server, delete, excludes.clone()).await.unwrap();
+        let (w, done) = watcher();
+        let _t = sftp.run_sync(l.clone(), r.clone(), to_server, plan.actions.clone(), w);
+        assert_eq!(done.recv_timeout(Duration::from_secs(10)).unwrap(), None);
+        plan
+    };
+    let plan = run(true, true).await;
+    assert_eq!(plan.actions.len(), 5, "{plan:?}");
+    assert_eq!(std::fs::read_to_string(remote.join("src/fond/été.txt")).unwrap(), "un");
+    assert!(!remote.join("node_modules").exists() && !remote.join("vieux").exists());
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(remote.join("run.sh")).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o755);
+    let plan = run(true, true).await;
+    assert!(plan.actions.is_empty() && plan.same == 2, "{plan:?}");
+
+    // Retour : le fichier modifié là-bas revient, et reste identique ensuite.
+    std::fs::write(remote.join("run.sh"), "#!/bin/sh\nexit").unwrap();
+    let plan = run(false, false).await;
+    assert_eq!(plan.actions.len(), 1, "{plan:?}");
+    assert_eq!(std::fs::read_to_string(local.join("run.sh")).unwrap(), "#!/bin/sh\nexit");
+    assert!(run(false, false).await.actions.is_empty());
+
+    // Un plan truqué ne sort pas du dossier.
+    let (w, done) = watcher();
+    let evil = SyncAction { kind: SyncKind::Delete, path: "../user".into(), is_dir: false, size: 0 };
+    let _t = sftp.run_sync(l.clone(), r.clone(), true, vec![evil], w);
+    assert!(done.recv_timeout(Duration::from_secs(10)).unwrap().unwrap().contains("refusé"));
+    assert!(sshd.path("user").exists());
 }

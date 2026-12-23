@@ -57,7 +57,7 @@ impl Transfer {
 
 #[derive(uniffi::Object)]
 pub struct Sftp {
-    session: Arc<SftpSession>,
+    pub(crate) session: Arc<SftpSession>,
 }
 
 #[uniffi::export]
@@ -84,7 +84,7 @@ impl Connection {
     }
 }
 
-fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') {
         format!("{dir}{name}")
     } else {
@@ -94,7 +94,7 @@ fn join(dir: &str, name: &str) -> String {
 
 /// Un serveur malveillant peut annoncer un fichier nommé `../../.zshrc`.
 /// On refuse tout nom qui n'est pas un simple nom de fichier.
-fn safe_name(name: &str) -> Result<&str, SshError> {
+pub(crate) fn safe_name(name: &str) -> Result<&str, SshError> {
     let mut parts = Path::new(name).components();
     match (parts.next(), parts.next()) {
         (Some(Component::Normal(_)), None) if !name.contains(['/', '\0']) => Ok(name),
@@ -111,7 +111,7 @@ fn kind_of(t: FileType) -> EntryKind {
     }
 }
 
-async fn list_dir(session: &SftpSession, path: &str) -> Result<Vec<RemoteEntry>, SshError> {
+pub(crate) async fn list_dir(session: &SftpSession, path: &str) -> Result<Vec<RemoteEntry>, SshError> {
     let mut entries = Vec::new();
     for item in session.read_dir(path).await? {
         let name = item.file_name().to_string();
@@ -147,6 +147,26 @@ impl Sftp {
 
     pub async fn list(self: Arc<Self>, path: String) -> Result<Vec<RemoteEntry>, SshError> {
         on_rt(async move { list_dir(&self.session, &path).await }).await
+    }
+
+    /// Taille et date d'un fichier. `None` s'il n'existe plus.
+    pub async fn stat(self: Arc<Self>, path: String) -> Result<Option<RemoteEntry>, SshError> {
+        on_rt(async move {
+            if !self.session.try_exists(&path).await? {
+                return Ok(None);
+            }
+            let meta = self.session.metadata(&path).await?;
+            Ok(Some(RemoteEntry {
+                name: path.rsplit('/').next().unwrap_or_default().to_string(),
+                kind: kind_of(meta.file_type()),
+                is_dir: meta.is_dir(),
+                size: meta.len(),
+                modified: meta.mtime.map(u64::from),
+                permissions: meta.permissions.map(|p| p & 0o7777),
+                path,
+            }))
+        })
+        .await
     }
 
     pub async fn exists(self: Arc<Self>, path: String) -> Result<bool, SshError> {
@@ -228,13 +248,13 @@ impl Sftp {
     }
 }
 
-struct Progress {
+pub(crate) struct Progress {
     observer: Arc<dyn TransferObserver>,
     done: AtomicU64,
-    total: AtomicU64,
+    pub(crate) total: AtomicU64,
 }
 
-fn start<F, Fut>(observer: Arc<dyn TransferObserver>, job: F) -> Arc<Transfer>
+pub(crate) fn start<F, Fut>(observer: Arc<dyn TransferObserver>, job: F) -> Arc<Transfer>
 where
     F: FnOnce(Arc<Progress>) -> Fut,
     Fut: Future<Output = Result<(), SshError>> + Send + 'static,
@@ -260,7 +280,7 @@ where
     })
 }
 
-async fn copy(
+pub(crate) async fn copy(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
     name: &str,
@@ -351,10 +371,10 @@ async fn download_all(
 }
 
 /// Supprime le fichier partiel si le transfert échoue ou s'arrête.
-struct PartFile(Option<PathBuf>);
+pub(crate) struct PartFile(pub(crate) Option<PathBuf>);
 
 impl PartFile {
-    fn keep(mut self) {
+    pub(crate) fn keep(mut self) {
         self.0 = None;
     }
 }
