@@ -178,6 +178,8 @@ final class HostSession {
                 let delay = delays[min(attempt, delays.count - 1)]
                 state = .waiting(attempt: attempt + 1, until: .now.addingTimeInterval(delay))
                 try? await Task.sleep(for: .seconds(delay))
+                // La Secure Enclave refuse de signer sur un Mac verrouillé : l'essai échouerait pour rien.
+                while !Task.isCancelled, EnclaveKey.isScreenLocked, usesEnclave { try? await Task.sleep(for: .seconds(1)) }
                 if Task.isCancelled { return }
                 let task = Task { try await open() }
                 connecting = task
@@ -194,6 +196,10 @@ final class HostSession {
                 }
             }
         }
+    }
+
+    private var usesEnclave: Bool {
+        ((try? store.chain(to: hostID)) ?? []).contains { $0.keyPaths.contains { EnclaveKey.id(from: $0) != nil } }
     }
 
     func reconnectNow() {

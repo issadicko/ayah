@@ -67,6 +67,27 @@ Les octets du terminal passent par des fonctions C, car UniFFI les copierait plu
 
 **Assistant** (`Assistant.swift`). Anthropic ne publie pas de SDK Swift, donc Ayah appelle l'API en HTTP. L'assistant n'a aucun outil : il ne peut rien exécuter. Le texte du terminal est présenté au modèle comme une donnée non fiable.
 
+## Fonctions de la version 0.3
+
+**Sessions gardées** (`tmux.rs`). Ayah lance le shell dans son propre serveur tmux (`-L ayah`) et lui parle en mode contrôle (`tmux -C`). Un premier essai affichait tmux normalement : quand un programme écrivait vite, tmux sautait des lignes et l'historique avait des trous. En mode contrôle, tmux transmet les octets bruts. À la reprise, Ayah redemande l'historique, l'écran, le curseur et les modes, puis les redessine.
+
+Deux défauts de tmux 3.5a ont une parade dans le code :
+
+- Une commande envoyée avant la fin de l'attachement fait planter tmux. Ayah attend `%session-changed`.
+- Après une coupure brutale, un client orphelin bloque l'arrêt du serveur tmux, qui refuse alors toute nouvelle session. Chaque client laisse un fichier `~/.cache/ayah/client.<pid>` sur le serveur, et la connexion suivante arrête les orphelins.
+
+tmux répond déjà aux questions des programmes (position du curseur, par exemple). Le terminal d'Ayah se tait donc dans ces sessions.
+
+**Tableau de bord** (`ServerStats.swift`). Une seule commande `sh` lit `/proc` ou les outils de macOS. Swift analyse le texte. Les services, conteneurs et sessions sont lus une fois sur cinq, car `systemctl` et `docker` sont plus lents.
+
+**Édition distante** (`RemoteEdits.swift`). Les fichiers ouverts appartiennent à la connexion, pas à l'onglet : fermer l'onglet ne perd pas un enregistrement. Ayah relit la date du fichier local chaque seconde, car beaucoup d'éditeurs remplacent le fichier au lieu de le modifier.
+
+**Dossiers synchronisés** (`sync.rs`). `plan_sync` compare sans rien écrire, et `run_sync` exécute le plan accepté. La date du fichier suit la copie, donc un deuxième passage ne trouve rien à faire.
+
+**Secure Enclave** (`EnclaveKey.swift`). La puce ne connaît que P-256, d'où des clés `ecdsa-sha2-nistp256`. Le moteur Rust demande chaque signature à l'app. Le bloc enregistré dans la base est chiffré par la puce.
+
+**Certificats de serveurs** (`hostkeys.rs`). Ayah n'annonce les algorithmes de certificat que si une autorité correspond à l'hôte. Un certificat sans nom de serveur est refusé, car il vaudrait pour tous.
+
 ## Mesures
 
 Mac M4 Pro, `sshd` local, décembre 2026 :

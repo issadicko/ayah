@@ -46,6 +46,8 @@ struct MonitorView: View {
         }
     }
 
+    private static func decimal(_ value: Double, _ digits: Int = 1) -> String { value.formatted(.number.precision(.fractionLength(digits))) }
+
     static func duration(_ seconds: TimeInterval) -> String {
         let minutes = Int(seconds) / 60
         if minutes >= 2880 { return "\(minutes / 1440) jours" }
@@ -63,7 +65,7 @@ struct MonitorView: View {
         let memory = stats.memoryTotal == 0 ? 0 : Double(stats.memoryUsed) / Double(stats.memoryTotal)
         return HStack(alignment: .top, spacing: 36) {
             gauge("Processeur", stats.cpu.map { "\(Int(($0 * 100).rounded())) %" } ?? "…",
-                  "Charge \(stats.load.map { String(format: "%.2f", $0) }.joined(separator: "  ")) sur \(stats.cores) cœurs") {
+                  "Charge \(stats.load.map { Self.decimal($0, 2) }.joined(separator: "  ")) sur \(stats.cores) cœurs") {
                 Sparkline(values: model.history.map(\.cpu), color: level(stats.cpu ?? 0))
             }
             gauge("Mémoire", "\(Int((memory * 100).rounded())) %",
@@ -112,8 +114,8 @@ struct MonitorView: View {
                 HStack(spacing: 10) {
                     Text(process.name).lineLimit(1).truncationMode(.middle).help("PID \(process.id), utilisateur \(process.user)")
                     Spacer()
-                    Text(String(format: "%.1f %%", process.cpu)).frame(width: 62, alignment: .trailing)
-                    Text(String(format: "%.1f %% mém.", process.memory)).foregroundStyle(chrome.dim).frame(width: 82, alignment: .trailing)
+                    Text(Self.decimal(process.cpu) + " %").frame(width: 62, alignment: .trailing)
+                    Text(Self.decimal(process.memory) + " % mém.").foregroundStyle(chrome.dim).frame(width: 82, alignment: .trailing)
                 }
                 .font(.system(size: 12).monospacedDigit()).padding(.vertical, 3)
             }

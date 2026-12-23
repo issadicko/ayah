@@ -215,6 +215,7 @@ final class LiveTests: XCTestCase {
     /// Clé de la Secure Enclave, de la création à la connexion.
     func testEnclaveKeyOpensASession() async throws {
         try XCTSkipUnless(EnclaveKey.isAvailable)
+        try XCTSkipIf(EnclaveKey.isScreenLocked, "la puce refuse de créer une clé sur un Mac verrouillé")
         let key = try EnclaveKey(name: "puce", needsPresence: false)
         store.add(key)
         let authorized = try String(contentsOfFile: file("user.pub"), encoding: .utf8)

@@ -7,6 +7,7 @@ final class EnclaveTests: XCTestCase {
     /// Sans Touch ID : la clé de test signe sans question.
     func testKeySurvivesARestartAndStaysOnThisMac() async throws {
         try XCTSkipUnless(EnclaveKey.isAvailable)
+        try XCTSkipIf(EnclaveKey.isScreenLocked, "la puce refuse de créer une clé sur un Mac verrouillé")
         let path = NSTemporaryDirectory() + UUID().uuidString + ".sqlite"
         let store = Store(path: path)
         let key = try EnclaveKey(name: "essai", needsPresence: false)

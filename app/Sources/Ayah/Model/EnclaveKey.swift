@@ -1,4 +1,5 @@
 import AyahCore
+import CoreGraphics
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -13,6 +14,10 @@ struct EnclaveKey: Codable, Identifiable, Hashable {
     /// Demande Touch ID ou le mot de passe du Mac avant de signer.
     var needsPresence: Bool
     var publicKey: String
+
+    static var isScreenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
 
     static var isAvailable: Bool { SecureEnclave.isAvailable }
     private static let prefix = "enclave:"
