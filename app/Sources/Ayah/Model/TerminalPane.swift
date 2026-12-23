@@ -71,9 +71,11 @@ final class OutputTap: @unchecked Sendable {
 private final class Sink {
     let output: InMemoryTerminalSession
     let tap: OutputTap
+    /// tmux répond déjà aux questions des programmes : une deuxième réponse s'écrirait dans le shell.
+    let isMuted: Bool
     let onExit: @Sendable (Int32) -> Void
-    init(output: InMemoryTerminalSession, tap: OutputTap, onExit: @escaping @Sendable (Int32) -> Void) {
-        (self.output, self.tap, self.onExit) = (output, tap, onExit)
+    init(output: InMemoryTerminalSession, tap: OutputTap, isMuted: Bool, onExit: @escaping @Sendable (Int32) -> Void) {
+        (self.output, self.tap, self.isMuted, self.onExit) = (output, tap, isMuted, onExit)
     }
 }
 
@@ -124,14 +126,19 @@ final class TerminalPane: NSObject, Identifiable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var startedAt = Date.now
     @ObservationIgnored private let startupCommand: String?
+    /// Session tmux de ce panneau. nil si l'hôte ne garde pas ses programmes.
+    @ObservationIgnored private(set) var shellName: String?
+    /// Vrai quand les programmes de ce panneau survivent à une coupure.
+    private(set) var isPersistent = false
 
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored var onFocus: (() -> Void)?
 
-    init(host: Host, session: HostSession) {
+    init(host: Host, session: HostSession, shellName: String? = nil) {
         hostID = host.id
         self.session = session
         startupCommand = host.startupCommand.isEmpty ? nil : host.startupCommand
+        self.shellName = host.keepsShell ? shellName ?? SavedShell.newName() : nil
         let port = port
         let resized = Resized()
         terminal = InMemoryTerminalSession(
@@ -184,7 +191,7 @@ final class TerminalPane: NSObject, Identifiable {
                     cols: UInt32(viewport.columns), rows: UInt32(viewport.rows),
                     widthPx: viewport.widthPixels, heightPx: viewport.heightPixels
                 )
-                let id = try await connection.openShell(size: size, startupCommand: startupCommand)
+                let id = try await openShell(on: connection, size)
                 guard generation == self.generation else { return ayah_shell_close(id) }
                 attach(id, generation)
             } catch {
@@ -193,16 +200,35 @@ final class TerminalPane: NSObject, Identifiable {
         }
     }
 
+    private func openShell(on connection: Connection, _ size: TermSize) async throws -> UInt64 {
+        isPersistent = false
+        if let shellName, session.missingPersistence == nil {
+            switch try await connection.openPersistentShell(size: size, name: shellName, startupCommand: startupCommand) {
+            case .open(let id, _):
+                isPersistent = true
+                session.rememberShell(shellName)
+                return id
+            case .unavailable(let reason):
+                session.missingPersistence = reason
+                // Le serveur a pu perdre tmux ou changer : il n'y a plus rien à reprendre.
+                session.forgetShell(shellName)
+            }
+        }
+        return try await connection.openShell(size: size, startupCommand: startupCommand)
+    }
+
     private func attach(_ id: UInt64, _ generation: Int) {
-        let sink = Sink(output: terminal, tap: tap) { [weak self] code in
+        let sink = Sink(output: terminal, tap: tap, isMuted: isPersistent) { [weak self] code in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.shellEnded(code, generation) } }
         }
+        // Avant le branchement : les premiers octets comptent aussi.
+        tap.reset()
         let context = Unmanaged.passRetained(sink)
         let attached = ayah_shell_attach(id, context.toOpaque(), { context, bytes, count in
             guard let context, let bytes else { return }
             let sink = Unmanaged<Sink>.fromOpaque(context).takeUnretainedValue()
             let data = Data(bytes: bytes, count: count)
-            sink.output.receive(data)
+            if sink.isMuted { sink.output.receiveReplay(data) } else { sink.output.receive(data) }
             sink.tap.consume(data)
         }, { context, code in
             guard let context else { return }
@@ -216,7 +242,6 @@ final class TerminalPane: NSObject, Identifiable {
         port.shell = id
         state = .running
         startedAt = .now
-        tap.reset()
         echo.reset()
         // La fenêtre a pu changer de taille pendant l'ouverture du shell.
         if let viewport { port.resize(viewport) }
@@ -235,6 +260,7 @@ final class TerminalPane: NSObject, Identifiable {
             }
             return
         }
+        if let shellName { session.forgetShell(shellName) }
         // Un shell qui finit aussitôt cache souvent une erreur : on la laisse lisible.
         if Date.now.timeIntervalSince(startedAt) > 2 { onClose?() } else { state = .ended(code) }
     }
@@ -249,7 +275,14 @@ final class TerminalPane: NSObject, Identifiable {
         start()
     }
 
-    func close() {
+    /// `keepingShell` laisse les programmes tourner sur le serveur.
+    func close(keepingShell: Bool = false) {
+        if !keepingShell, let shellName {
+            if isPersistent { session.endShell(shellName) }
+            // Sans connexion, la session reste là-bas : on garde de quoi la reprendre.
+            if session.isConnected { session.forgetShell(shellName) }
+        }
+        shellName = nil
         generation += 1
         session.removeListener(self)
         if port.shell != 0 { ayah_shell_close(port.shell) }
@@ -327,6 +360,9 @@ final class TerminalPane: NSObject, Identifiable {
         focus()
     }
 
+    /// Tout le texte gardé, historique compris.
+    var history: String { surface?.readScreenText() ?? "" }
+
     /// Texte visible, sans les lignes vides du bas.
     var screenText: String { (terminal.readViewportText() ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -339,7 +375,7 @@ final class TerminalPane: NSObject, Identifiable {
     }
 }
 
-extension TerminalPane: PredictiveEcho.Screen {
+extension TerminalPane: @preconcurrency PredictiveEcho.Screen {
     var columns: Int { Int(viewport?.columns ?? 0) }
 
     /// Case du curseur, déduite de la position que libghostty donne aux méthodes de saisie.

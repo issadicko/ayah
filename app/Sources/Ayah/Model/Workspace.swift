@@ -79,8 +79,17 @@ final class Workspace {
 
     // MARK: Onglets
 
-    func openTerminal(_ host: Host) {
-        add(Tab(.terminals(.leaf(makePane(host)))))
+    /// Reprend d'abord une session laissée ouverte sur ce serveur.
+    func openTerminal(_ host: Host, shell: String? = nil) {
+        let open = Set(tabs.flatMap(\.panes).compactMap(\.shellName))
+        let name = shell ?? store.shells.first { $0.hostID == host.id && !open.contains($0.name) }?.name
+        add(Tab(.terminals(.leaf(makePane(host, shell: name)))))
+    }
+
+    /// Ferme l'onglet sans arrêter ses programmes.
+    func detachCurrent() {
+        guard let pane = currentPane else { return }
+        close(pane, keepingShell: true)
     }
 
     func openFiles(_ host: Host) {
@@ -160,8 +169,8 @@ final class Workspace {
 
     // MARK: Panneaux
 
-    private func makePane(_ host: Host) -> TerminalPane {
-        let pane = TerminalPane(host: host, session: store.session(host.id))
+    private func makePane(_ host: Host, shell: String? = nil) -> TerminalPane {
+        let pane = TerminalPane(host: host, session: store.session(host.id), shellName: shell)
         pane.onClose = { [weak self, weak pane] in if let pane { self?.close(pane) } }
         pane.onFocus = { [weak self, weak pane] in
             guard let pane, let tab = self?.tabs.first(where: { $0.panes.contains { $0 === pane } }) else { return }
@@ -179,10 +188,10 @@ final class Workspace {
         new.focus()
     }
 
-    func close(_ pane: TerminalPane) {
+    func close(_ pane: TerminalPane, keepingShell: Bool = false) {
         guard let tab = tabs.first(where: { $0.panes.contains { $0 === pane } }), case .terminals(let node) = tab.content else { return }
+        pane.close(keepingShell: keepingShell)
         guard let rest = node.removing(pane) else { return close(tab) }
-        pane.close()
         tab.content = .terminals(rest)
         if tab.focused === pane { tab.focused = rest.panes.first }
         if tab.id == selectedID { focusCurrent() }

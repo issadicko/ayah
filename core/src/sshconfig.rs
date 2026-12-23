@@ -5,6 +5,7 @@
 
 use crate::conn::expand_home;
 use crate::forward::{ForwardKind, ForwardSpec};
+use crate::hostkeys::glob_exact;
 use crate::{SshError, on_rt};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -101,24 +102,12 @@ fn expand_include(word: &str) -> Vec<PathBuf> {
         .flatten()
         .filter(|e| {
             let file = e.file_name().to_string_lossy().into_owned();
-            !file.starts_with('.') && glob(name.as_bytes(), file.as_bytes())
+            !file.starts_with('.') && glob_exact(&name, &file)
         })
         .map(|e| e.path())
         .collect();
     found.sort();
     found
-}
-
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    match (pattern.first(), text.first()) {
-        (None, None) => true,
-        (Some(b'*'), _) => {
-            glob(&pattern[1..], text) || (!text.is_empty() && glob(pattern, &text[1..]))
-        }
-        (Some(b'?'), Some(_)) => glob(&pattern[1..], &text[1..]),
-        (Some(a), Some(b)) if a == b => glob(&pattern[1..], &text[1..]),
-        _ => false,
-    }
 }
 
 fn parse_resolved(alias: String, text: &str) -> ImportedHost {
@@ -214,11 +203,5 @@ mod tests {
         assert_eq!(h.jumps, ["a", "b@c:23"]);
         let f: Vec<_> = h.forwards.iter().map(|f| (f.bind_port, f.target_host.as_str(), f.target_port)).collect();
         assert_eq!(f, [(5432, "127.0.0.1", 5432), (8080, "::1", 80), (1080, "", 0)]);
-    }
-
-    #[test]
-    fn glob_matches_like_a_shell() {
-        assert!(glob(b"*.conf", b"a.conf") && glob(b"*", b"x") && glob(b"a?c", b"abc"));
-        assert!(!glob(b"*.conf", b"a.con"));
     }
 }

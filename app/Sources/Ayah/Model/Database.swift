@@ -56,6 +56,11 @@ final class Database {
         try mark(kind: kind, id: id.uuidString, updated: updated, deleted: true)
     }
 
+    /// Supprime sans laisser de trace : pour les données propres à ce Mac.
+    func remove(kind: String, id: UUID) throws {
+        try execute("DELETE FROM items WHERE kind = ? AND id = ?", [kind, id.uuidString])
+    }
+
     struct Mark { let kind: String, id: String, updated: Double, deleted: Bool }
 
     func mark(kind: String, id: String, updated: Double, deleted: Bool) throws {

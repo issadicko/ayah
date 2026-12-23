@@ -82,7 +82,12 @@ pub(crate) fn known_algorithms(path: &Path, host: &str, port: u16) -> Vec<Algori
 
 /// Compare un nom à un motif OpenSSH : `*` et `?`, sans tenir compte de la casse.
 pub(crate) fn glob(pattern: &str, name: &str) -> bool {
-    let (p, n): (Vec<char>, Vec<char>) = (pattern.to_lowercase().chars().collect(), name.to_lowercase().chars().collect());
+    glob_exact(&pattern.to_lowercase(), &name.to_lowercase())
+}
+
+/// Même règle, casse comprise. Reste rapide avec plusieurs `*`.
+pub(crate) fn glob_exact(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
     let (mut i, mut j, mut star) = (0, 0, None);
     while j < n.len() {
         if i < p.len() && p[i] == '*' {

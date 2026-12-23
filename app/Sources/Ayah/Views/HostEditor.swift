@@ -69,9 +69,9 @@ struct HostEditor: View {
                 }
                 Section {
                     TextField("Commande de départ", text: $host.startupCommand, prompt: Text("Shell habituel"))
-                    Button("Garder la session avec tmux") { host.startupCommand = "tmux new-session -A -s ayah" }
+                    Toggle("Garder les programmes pendant une coupure", isOn: Binding(get: { host.persists ?? true }, set: { host.persists = $0 }))
                 } footer: {
-                    Text("Avec tmux, vos programmes continuent sur le serveur pendant une coupure. tmux doit y être installé.").foregroundStyle(.secondary)
+                    Text("Vos programmes continuent sur le serveur, et Ayah les retrouve. tmux doit être installé sur le serveur ; Ayah le règle seul.").footnote()
                 }
             }
             .formStyle(.grouped)

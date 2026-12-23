@@ -40,6 +40,10 @@ final class HostSession {
     /// Tunnels en cours d'ouverture : la connexion et l'utilisateur peuvent demander le même.
     @ObservationIgnored private var openingTunnels: Set<UUID> = []
     @ObservationIgnored private var listeners: [ObjectIdentifier: () -> Void] = [:]
+    /// Raison pour laquelle ce serveur ne garde pas les sessions. nil tant que tout va bien.
+    var missingPersistence: String?
+    /// Commandes à finir avant de fermer la connexion.
+    @ObservationIgnored private var farewells: [Task<Void, Never>] = []
     @ObservationIgnored private unowned let store: Store
 
     init(hostID: UUID, store: Store) {
@@ -72,6 +76,8 @@ final class HostSession {
 
     private func open() async throws -> Connection {
         state = .connecting("Préparation")
+        // tmux a pu être installé depuis la dernière connexion.
+        missingPersistence = nil
         let bridge = Bridge(self)
         self.bridge = bridge
         do {
@@ -81,7 +87,7 @@ final class HostSession {
                 let account = Secrets.passwordAccount(host)
                 var password = typed[account]
                 if password == nil { password = await Secrets.read(account) }
-                specs.append(host.spec(password: password))
+                specs.append(host.spec(password: password, enclaveKeys: host.keyPaths.compactMap(store.enclaveKey)))
             }
             let connection = try await AyahCore.connect(
                 chain: specs, options: ConnectOptions(keepaliveSecs: 15, knownHostsPath: Preferences.knownHostsPath),
@@ -125,9 +131,23 @@ final class HostSession {
         state = .idle
         if let connection {
             self.connection = nil
-            Task { await connection.disconnect() }
+            let farewells = farewells
+            self.farewells = []
+            Task {
+                for task in farewells { await task.value }
+                await connection.disconnect()
+            }
         }
     }
+
+    /// Termine une session gardée sur le serveur.
+    func endShell(_ name: String) {
+        guard let connection else { return }
+        farewells.append(Task { try? await connection.endPersistentShell(name: name) })
+    }
+
+    func rememberShell(_ name: String) { store.remember(name, on: hostID) }
+    func forgetShell(_ name: String) { store.forget(name) }
 
     // MARK: Reprise
 
@@ -302,6 +322,11 @@ final class HostSession {
             return await session.ask(prompt)
         }
 
+        func sign(keyId: String, data: Data) async -> Data? {
+            guard let session = await current(), let key = await session.store.enclaveKey(keyId) else { return nil }
+            return await key.sign(data)
+        }
+
         func progress(message: String) {
             Task { @MainActor in
                 if let session = self.current(), session.isConnecting { session.state = .connecting(message) }
@@ -352,9 +377,11 @@ extension Preferences {
 }
 
 extension Host {
-    func spec(password: String?) -> HostSpec {
+    func spec(password: String?, enclaveKeys: [EnclaveKey] = []) -> HostSpec {
         HostSpec(
-            host: address, port: port, user: user, keyPaths: keyPaths, password: password,
+            host: address, port: port, user: user,
+            appKeys: enclaveKeys.map { AppKey(id: $0.path, publicKey: $0.publicKey) },
+            keyPaths: keyPaths.filter { EnclaveKey.id(from: $0) == nil }, password: password,
             useAgent: useAgent, agentSocket: agentSocket, forwardAgent: forwardAgent, proxyCommand: proxyCommand
         )
     }

@@ -257,14 +257,20 @@ typedef void (*UniffiCallbackInterfaceConnectionDelegateMethod1)(uint64_t, RustB
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CONNECTION_DELEGATE_METHOD2
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CONNECTION_DELEGATE_METHOD2
-typedef void (*UniffiCallbackInterfaceConnectionDelegateMethod2)(uint64_t, RustBuffer, void* _Nonnull, 
-        RustCallStatus *_Nonnull uniffiCallStatus
+typedef void (*UniffiCallbackInterfaceConnectionDelegateMethod2)(uint64_t, RustBuffer, RustBuffer, UniffiForeignFutureCompleteRustBuffer _Nonnull, uint64_t, UniffiForeignFutureDroppedCallbackStruct* _Nonnull
     );
 
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CONNECTION_DELEGATE_METHOD3
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CONNECTION_DELEGATE_METHOD3
 typedef void (*UniffiCallbackInterfaceConnectionDelegateMethod3)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CONNECTION_DELEGATE_METHOD4
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CONNECTION_DELEGATE_METHOD4
+typedef void (*UniffiCallbackInterfaceConnectionDelegateMethod4)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -290,8 +296,9 @@ typedef struct UniffiVTableCallbackInterfaceConnectionDelegate {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceConnectionDelegateMethod0 _Nonnull confirmHostKey;
     UniffiCallbackInterfaceConnectionDelegateMethod1 _Nonnull prompt;
-    UniffiCallbackInterfaceConnectionDelegateMethod2 _Nonnull progress;
-    UniffiCallbackInterfaceConnectionDelegateMethod3 _Nonnull disconnected;
+    UniffiCallbackInterfaceConnectionDelegateMethod2 _Nonnull sign;
+    UniffiCallbackInterfaceConnectionDelegateMethod3 _Nonnull progress;
+    UniffiCallbackInterfaceConnectionDelegateMethod4 _Nonnull disconnected;
 } UniffiVTableCallbackInterfaceConnectionDelegate;
 
 #endif
@@ -350,9 +357,19 @@ uint64_t uniffi_ayah_core_fn_method_connection_install_public_key(uint64_t ptr, 
 uint64_t uniffi_ayah_core_fn_method_connection_open_sftp(uint64_t ptr
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTION_OPEN_PERSISTENT_SHELL
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTION_OPEN_PERSISTENT_SHELL
+uint64_t uniffi_ayah_core_fn_method_connection_open_persistent_shell(uint64_t ptr, RustBuffer size, RustBuffer name, RustBuffer startup_command
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTION_OPEN_SHELL
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTION_OPEN_SHELL
 uint64_t uniffi_ayah_core_fn_method_connection_open_shell(uint64_t ptr, RustBuffer size, RustBuffer startup_command
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTION_END_PERSISTENT_SHELL
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTION_END_PERSISTENT_SHELL
+uint64_t uniffi_ayah_core_fn_method_connection_end_persistent_shell(uint64_t ptr, RustBuffer name
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_CLONE_CONNECTIONDELEGATE
@@ -378,6 +395,11 @@ uint64_t uniffi_ayah_core_fn_method_connectiondelegate_confirm_host_key(uint64_t
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTIONDELEGATE_PROMPT
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTIONDELEGATE_PROMPT
 uint64_t uniffi_ayah_core_fn_method_connectiondelegate_prompt(uint64_t ptr, RustBuffer prompt
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTIONDELEGATE_SIGN
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTIONDELEGATE_SIGN
+uint64_t uniffi_ayah_core_fn_method_connectiondelegate_sign(uint64_t ptr, RustBuffer key_id, RustBuffer data
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_CONNECTIONDELEGATE_PROGRESS
@@ -465,9 +487,24 @@ uint64_t uniffi_ayah_core_fn_method_sftp_remove(uint64_t ptr, RustBuffer path
 uint64_t uniffi_ayah_core_fn_method_sftp_rename(uint64_t ptr, RustBuffer from, RustBuffer to
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_STAT
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_STAT
+uint64_t uniffi_ayah_core_fn_method_sftp_stat(uint64_t ptr, RustBuffer path
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_UPLOAD
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_UPLOAD
 uint64_t uniffi_ayah_core_fn_method_sftp_upload(uint64_t ptr, RustBuffer local_paths, RustBuffer remote_dir, uint64_t observer, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_PLAN_SYNC
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_PLAN_SYNC
+uint64_t uniffi_ayah_core_fn_method_sftp_plan_sync(uint64_t ptr, RustBuffer local_dir, RustBuffer remote_dir, int8_t to_server, int8_t delete_extra, RustBuffer excludes
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_RUN_SYNC
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_METHOD_SFTP_RUN_SYNC
+uint64_t uniffi_ayah_core_fn_method_sftp_run_sync(uint64_t ptr, RustBuffer local_dir, RustBuffer remote_dir, int8_t to_server, RustBuffer actions, uint64_t observer, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_CLONE_TRANSFER
@@ -515,9 +552,19 @@ void uniffi_ayah_core_fn_method_transferobserver_finished(uint64_t ptr, RustBuff
 uint64_t uniffi_ayah_core_fn_func_connect(RustBuffer chain, RustBuffer options, uint64_t delegate
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_ADD_HOST_AUTHORITY
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_ADD_HOST_AUTHORITY
+void uniffi_ayah_core_fn_func_add_host_authority(RustBuffer hosts, RustBuffer public_key, RustBuffer known_hosts_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_FORGET_HOST_KEY
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_FORGET_HOST_KEY
 void uniffi_ayah_core_fn_func_forget_host_key(RustBuffer host, uint16_t port, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_LIST_HOST_AUTHORITIES
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_LIST_HOST_AUTHORITIES
+RustBuffer uniffi_ayah_core_fn_func_list_host_authorities(RustBuffer known_hosts_path, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_FN_FUNC_GENERATE_KEY
@@ -802,9 +849,21 @@ uint16_t uniffi_ayah_core_checksum_func_connect(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_FUNC_ADD_HOST_AUTHORITY
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_FUNC_ADD_HOST_AUTHORITY
+uint16_t uniffi_ayah_core_checksum_func_add_host_authority(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_FUNC_FORGET_HOST_KEY
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_FUNC_FORGET_HOST_KEY
 uint16_t uniffi_ayah_core_checksum_func_forget_host_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_FUNC_LIST_HOST_AUTHORITIES
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_FUNC_LIST_HOST_AUTHORITIES
+uint16_t uniffi_ayah_core_checksum_func_list_host_authorities(void
     
 );
 #endif
@@ -868,9 +927,21 @@ uint16_t uniffi_ayah_core_checksum_method_connection_open_sftp(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTION_OPEN_PERSISTENT_SHELL
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTION_OPEN_PERSISTENT_SHELL
+uint16_t uniffi_ayah_core_checksum_method_connection_open_persistent_shell(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTION_OPEN_SHELL
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTION_OPEN_SHELL
 uint16_t uniffi_ayah_core_checksum_method_connection_open_shell(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTION_END_PERSISTENT_SHELL
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTION_END_PERSISTENT_SHELL
+uint16_t uniffi_ayah_core_checksum_method_connection_end_persistent_shell(void
     
 );
 #endif
@@ -883,6 +954,12 @@ uint16_t uniffi_ayah_core_checksum_method_connectiondelegate_confirm_host_key(vo
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTIONDELEGATE_PROMPT
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTIONDELEGATE_PROMPT
 uint16_t uniffi_ayah_core_checksum_method_connectiondelegate_prompt(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTIONDELEGATE_SIGN
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_CONNECTIONDELEGATE_SIGN
+uint16_t uniffi_ayah_core_checksum_method_connectiondelegate_sign(void
     
 );
 #endif
@@ -964,9 +1041,27 @@ uint16_t uniffi_ayah_core_checksum_method_sftp_rename(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_STAT
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_STAT
+uint16_t uniffi_ayah_core_checksum_method_sftp_stat(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_UPLOAD
 #define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_UPLOAD
 uint16_t uniffi_ayah_core_checksum_method_sftp_upload(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_PLAN_SYNC
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_PLAN_SYNC
+uint16_t uniffi_ayah_core_checksum_method_sftp_plan_sync(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_RUN_SYNC
+#define UNIFFI_FFIDEF_UNIFFI_AYAH_CORE_CHECKSUM_METHOD_SFTP_RUN_SYNC
+uint16_t uniffi_ayah_core_checksum_method_sftp_run_sync(void
     
 );
 #endif

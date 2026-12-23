@@ -608,6 +608,24 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
 
 
 
@@ -638,10 +656,20 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     func openSftp() async throws  -> Sftp
     
     /**
+     * Rejoint la session tmux `name` ou la crée. Les programmes y survivent aux coupures.
+     */
+    func openPersistentShell(size: TermSize, name: String, startupCommand: String?) async throws  -> PersistentShell
+    
+    /**
      * Ouvre un shell et renvoie son identifiant pour les fonctions `ayah_shell_*`.
      * `startup_command` remplace le shell de connexion s'il est présent.
      */
     func openShell(size: TermSize, startupCommand: String?) async throws  -> UInt64
+    
+    /**
+     * Termine une session et ses programmes.
+     */
+    func endPersistentShell(name: String) async throws 
     
 }
 open class Connection: ConnectionProtocol, @unchecked Sendable {
@@ -814,6 +842,25 @@ open func openSftp()async throws  -> Sftp  {
 }
     
     /**
+     * Rejoint la session tmux `name` ou la crée. Les programmes y survivent aux coupures.
+     */
+open func openPersistentShell(size: TermSize, name: String, startupCommand: String?)async throws  -> PersistentShell  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_ayah_core_fn_method_connection_open_persistent_shell(
+                        self.uniffiCloneHandle(),FfiConverterTypeTermSize_lower(size),FfiConverterString.lower(name),FfiConverterOptionString.lower(startupCommand)
+                )
+            },
+            pollFunc: ffi_ayah_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_ayah_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_ayah_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypePersistentShell_lift,
+            errorHandler: FfiConverterTypeSshError_lift
+        )
+}
+    
+    /**
      * Ouvre un shell et renvoie son identifiant pour les fonctions `ayah_shell_*`.
      * `startup_command` remplace le shell de connexion s'il est présent.
      */
@@ -829,6 +876,25 @@ open func openShell(size: TermSize, startupCommand: String?)async throws  -> UIn
             completeFunc: ffi_ayah_core_rust_future_complete_u64,
             freeFunc: ffi_ayah_core_rust_future_free_u64,
             liftFunc: FfiConverterUInt64.lift,
+            errorHandler: FfiConverterTypeSshError_lift
+        )
+}
+    
+    /**
+     * Termine une session et ses programmes.
+     */
+open func endPersistentShell(name: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_ayah_core_fn_method_connection_end_persistent_shell(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name)
+                )
+            },
+            pollFunc: ffi_ayah_core_rust_future_poll_void,
+            completeFunc: ffi_ayah_core_rust_future_complete_void,
+            freeFunc: ffi_ayah_core_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeSshError_lift
         )
 }
@@ -894,6 +960,12 @@ public protocol ConnectionDelegate: AnyObject, Sendable {
      * `None` = l'utilisateur annule.
      */
     func prompt(prompt: AuthPrompt) async  -> [String]?
+    
+    /**
+     * Signe `data` avec une clé de l'app. Renvoie r puis s, sur 32 octets chacun.
+     * `None` = refus de l'utilisateur ou clé absente.
+     */
+    func sign(keyId: String, data: Data) async  -> Data?
     
     func progress(message: String) 
     
@@ -991,6 +1063,27 @@ open func prompt(prompt: AuthPrompt)async  -> [String]?  {
             completeFunc: ffi_ayah_core_rust_future_complete_rust_buffer,
             freeFunc: ffi_ayah_core_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionSequenceString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Signe `data` avec une clé de l'app. Renvoie r puis s, sur 32 octets chacun.
+     * `None` = refus de l'utilisateur ou clé absente.
+     */
+open func sign(keyId: String, data: Data)async  -> Data?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_ayah_core_fn_method_connectiondelegate_sign(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(keyId),FfiConverterData.lower(data)
+                )
+            },
+            pollFunc: ffi_ayah_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_ayah_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_ayah_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionData.lift,
             errorHandler: nil
             
         )
@@ -1113,6 +1206,53 @@ fileprivate struct UniffiCallbackInterfaceConnectionDelegate {
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
                         returnValue: FfiConverterOptionSequenceString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        sign: { (
+            uniffiHandle: UInt64,
+            keyId: RustBuffer,
+            data: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            nonisolated(unsafe) let keyId = keyId
+            nonisolated(unsafe) let data = data
+
+            let makeCall: @Sendable () async throws -> Data? = {
+                () async throws -> Data? in
+                guard let uniffiObj = try? FfiConverterTypeConnectionDelegate.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.sign(
+                     keyId: try FfiConverterString.lift(keyId),
+                     data: try FfiConverterData.lift(data)
+                )
+            }
+
+            let uniffiHandleSuccess: @Sendable (Data?) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionData.lower(returnValue),
                         callStatus: RustCallStatus()
                     )
                 )
@@ -1434,9 +1574,24 @@ public protocol SftpProtocol: AnyObject, Sendable {
     func rename(from: String, to: String) async throws 
     
     /**
+     * Taille et date d'un fichier. `None` s'il n'existe plus.
+     */
+    func stat(path: String) async throws  -> RemoteEntry?
+    
+    /**
      * Copie des éléments locaux dans `remote_dir`. Remplace les fichiers du même nom.
      */
     func upload(localPaths: [String], remoteDir: String, observer: TransferObserver)  -> Transfer
+    
+    /**
+     * Compare les deux dossiers par taille et par date. N'écrit rien.
+     */
+    func planSync(localDir: String, remoteDir: String, toServer: Bool, deleteExtra: Bool, excludes: [String]) async throws  -> SyncPlan
+    
+    /**
+     * Exécute un plan. L'app met elle-même à la corbeille les fichiers à supprimer sur le Mac.
+     */
+    func runSync(localDir: String, remoteDir: String, toServer: Bool, actions: [SyncAction], observer: TransferObserver)  -> Transfer
     
 }
 open class Sftp: SftpProtocol, @unchecked Sendable {
@@ -1624,6 +1779,25 @@ open func rename(from: String, to: String)async throws   {
 }
     
     /**
+     * Taille et date d'un fichier. `None` s'il n'existe plus.
+     */
+open func stat(path: String)async throws  -> RemoteEntry?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_ayah_core_fn_method_sftp_stat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_ayah_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_ayah_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_ayah_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeRemoteEntry.lift,
+            errorHandler: FfiConverterTypeSshError_lift
+        )
+}
+    
+    /**
      * Copie des éléments locaux dans `remote_dir`. Remplace les fichiers du même nom.
      */
 open func upload(localPaths: [String], remoteDir: String, observer: TransferObserver) -> Transfer  {
@@ -1633,6 +1807,42 @@ open func upload(localPaths: [String], remoteDir: String, observer: TransferObse
             self.uniffiCloneHandle(),
         FfiConverterSequenceString.lower(localPaths),
         FfiConverterString.lower(remoteDir),
+        FfiConverterTypeTransferObserver_lower(observer),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Compare les deux dossiers par taille et par date. N'écrit rien.
+     */
+open func planSync(localDir: String, remoteDir: String, toServer: Bool, deleteExtra: Bool, excludes: [String])async throws  -> SyncPlan  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_ayah_core_fn_method_sftp_plan_sync(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(localDir),FfiConverterString.lower(remoteDir),FfiConverterBool.lower(toServer),FfiConverterBool.lower(deleteExtra),FfiConverterSequenceString.lower(excludes)
+                )
+            },
+            pollFunc: ffi_ayah_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_ayah_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_ayah_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeSyncPlan_lift,
+            errorHandler: FfiConverterTypeSshError_lift
+        )
+}
+    
+    /**
+     * Exécute un plan. L'app met elle-même à la corbeille les fichiers à supprimer sur le Mac.
+     */
+open func runSync(localDir: String, remoteDir: String, toServer: Bool, actions: [SyncAction], observer: TransferObserver) -> Transfer  {
+    return try!  FfiConverterTypeTransfer_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_ayah_core_fn_method_sftp_run_sync(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(localDir),
+        FfiConverterString.lower(remoteDir),
+        FfiConverterBool.lower(toServer),
+        FfiConverterSequenceTypeSyncAction.lower(actions),
         FfiConverterTypeTransferObserver_lower(observer),uniffiCallStatus
     )
 })
@@ -2057,6 +2267,69 @@ public func FfiConverterTypeTransferObserver_lift(_ handle: UInt64) throws -> Tr
 
 
 
+/**
+ * Clé ECDSA P-256 dont l'app garde la partie privée.
+ */
+public struct AppKey: Equatable, Hashable {
+    public var id: String
+    /**
+     * Ligne `ecdsa-sha2-nistp256 AAAA…`.
+     */
+    public var publicKey: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * Ligne `ecdsa-sha2-nistp256 AAAA…`.
+         */publicKey: String) {
+        self.id = id
+        self.publicKey = publicKey
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AppKey: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAppKey: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AppKey {
+        return
+            try AppKey(
+                id: FfiConverterString.read(from: &buf), 
+                publicKey: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AppKey, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.publicKey, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAppKey_lift(_ buf: RustBuffer) throws -> AppKey {
+    return try FfiConverterTypeAppKey.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAppKey_lower(_ value: AppKey) -> RustBuffer {
+    return FfiConverterTypeAppKey.lower(value)
+}
+
+
 public struct AuthPrompt: Equatable, Hashable {
     public var kind: PromptKind
     public var host: String
@@ -2411,21 +2684,94 @@ public func FfiConverterTypeForwardStats_lift(_ buf: RustBuffer) throws -> Forwa
 }
 
 
+/**
+ * Autorité enregistrée dans `known_hosts`.
+ */
+public struct HostAuthority: Equatable, Hashable {
+    public var hosts: String
+    public var algorithm: String
+    public var fingerprint: String
+    public var line: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(hosts: String, algorithm: String, fingerprint: String, line: UInt32) {
+        self.hosts = hosts
+        self.algorithm = algorithm
+        self.fingerprint = fingerprint
+        self.line = line
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HostAuthority: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostAuthority: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostAuthority {
+        return
+            try HostAuthority(
+                hosts: FfiConverterString.read(from: &buf), 
+                algorithm: FfiConverterString.read(from: &buf), 
+                fingerprint: FfiConverterString.read(from: &buf), 
+                line: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HostAuthority, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.hosts, into: &buf)
+        FfiConverterString.write(value.algorithm, into: &buf)
+        FfiConverterString.write(value.fingerprint, into: &buf)
+        FfiConverterUInt32.write(value.line, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostAuthority_lift(_ buf: RustBuffer) throws -> HostAuthority {
+    return try FfiConverterTypeHostAuthority.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeHostAuthority_lower(_ value: HostAuthority) -> RustBuffer {
+    return FfiConverterTypeHostAuthority.lower(value)
+}
+
+
 public struct HostKeyInfo: Equatable, Hashable {
     public var host: String
     public var port: UInt16
     public var algorithm: String
     public var fingerprint: String
     public var knownWithOtherType: Bool
+    /**
+     * Raison du refus d'un certificat, quand le serveur en présente un.
+     */
+    public var certificateProblem: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(host: String, port: UInt16, algorithm: String, fingerprint: String, knownWithOtherType: Bool) {
+    public init(host: String, port: UInt16, algorithm: String, fingerprint: String, knownWithOtherType: Bool, 
+        /**
+         * Raison du refus d'un certificat, quand le serveur en présente un.
+         */certificateProblem: String?) {
         self.host = host
         self.port = port
         self.algorithm = algorithm
         self.fingerprint = fingerprint
         self.knownWithOtherType = knownWithOtherType
+        self.certificateProblem = certificateProblem
     }
 
     
@@ -2448,7 +2794,8 @@ public struct FfiConverterTypeHostKeyInfo: FfiConverterRustBuffer {
                 port: FfiConverterUInt16.read(from: &buf), 
                 algorithm: FfiConverterString.read(from: &buf), 
                 fingerprint: FfiConverterString.read(from: &buf), 
-                knownWithOtherType: FfiConverterBool.read(from: &buf)
+                knownWithOtherType: FfiConverterBool.read(from: &buf), 
+                certificateProblem: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2458,6 +2805,7 @@ public struct FfiConverterTypeHostKeyInfo: FfiConverterRustBuffer {
         FfiConverterString.write(value.algorithm, into: &buf)
         FfiConverterString.write(value.fingerprint, into: &buf)
         FfiConverterBool.write(value.knownWithOtherType, into: &buf)
+        FfiConverterOptionString.write(value.certificateProblem, into: &buf)
     }
 }
 
@@ -2485,6 +2833,10 @@ public struct HostSpec: Equatable, Hashable {
     public var port: UInt16
     public var user: String
     /**
+     * Clés gardées par l'app (Secure Enclave), essayées en premier.
+     */
+    public var appKeys: [AppKey]
+    /**
      * Fichiers de clé privée, essayés dans l'ordre.
      */
     public var keyPaths: [String]
@@ -2507,6 +2859,9 @@ public struct HostSpec: Equatable, Hashable {
     // declare one manually.
     public init(host: String, port: UInt16, user: String, 
         /**
+         * Clés gardées par l'app (Secure Enclave), essayées en premier.
+         */appKeys: [AppKey], 
+        /**
          * Fichiers de clé privée, essayés dans l'ordre.
          */keyPaths: [String], 
         /**
@@ -2521,6 +2876,7 @@ public struct HostSpec: Equatable, Hashable {
         self.host = host
         self.port = port
         self.user = user
+        self.appKeys = appKeys
         self.keyPaths = keyPaths
         self.password = password
         self.useAgent = useAgent
@@ -2548,6 +2904,7 @@ public struct FfiConverterTypeHostSpec: FfiConverterRustBuffer {
                 host: FfiConverterString.read(from: &buf), 
                 port: FfiConverterUInt16.read(from: &buf), 
                 user: FfiConverterString.read(from: &buf), 
+                appKeys: FfiConverterSequenceTypeAppKey.read(from: &buf), 
                 keyPaths: FfiConverterSequenceString.read(from: &buf), 
                 password: FfiConverterOptionString.read(from: &buf), 
                 useAgent: FfiConverterBool.read(from: &buf), 
@@ -2561,6 +2918,7 @@ public struct FfiConverterTypeHostSpec: FfiConverterRustBuffer {
         FfiConverterString.write(value.host, into: &buf)
         FfiConverterUInt16.write(value.port, into: &buf)
         FfiConverterString.write(value.user, into: &buf)
+        FfiConverterSequenceTypeAppKey.write(value.appKeys, into: &buf)
         FfiConverterSequenceString.write(value.keyPaths, into: &buf)
         FfiConverterOptionString.write(value.password, into: &buf)
         FfiConverterBool.write(value.useAgent, into: &buf)
@@ -2886,6 +3244,144 @@ public func FfiConverterTypeRemoteEntry_lift(_ buf: RustBuffer) throws -> Remote
 }
 
 
+public struct SyncAction: Equatable, Hashable {
+    public var kind: SyncKind
+    /**
+     * Chemin relatif au dossier synchronisé.
+     */
+    public var path: String
+    public var isDir: Bool
+    public var size: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: SyncKind, 
+        /**
+         * Chemin relatif au dossier synchronisé.
+         */path: String, isDir: Bool, size: UInt64) {
+        self.kind = kind
+        self.path = path
+        self.isDir = isDir
+        self.size = size
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SyncAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSyncAction: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SyncAction {
+        return
+            try SyncAction(
+                kind: FfiConverterTypeSyncKind.read(from: &buf), 
+                path: FfiConverterString.read(from: &buf), 
+                isDir: FfiConverterBool.read(from: &buf), 
+                size: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SyncAction, into buf: inout [UInt8]) {
+        FfiConverterTypeSyncKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterBool.write(value.isDir, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSyncAction_lift(_ buf: RustBuffer) throws -> SyncAction {
+    return try FfiConverterTypeSyncAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSyncAction_lower(_ value: SyncAction) -> RustBuffer {
+    return FfiConverterTypeSyncAction.lower(value)
+}
+
+
+public struct SyncPlan: Equatable, Hashable {
+    public var actions: [SyncAction]
+    /**
+     * Fichiers déjà identiques.
+     */
+    public var same: UInt64
+    /**
+     * Liens et conflits que la synchronisation laisse en place.
+     */
+    public var skipped: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(actions: [SyncAction], 
+        /**
+         * Fichiers déjà identiques.
+         */same: UInt64, 
+        /**
+         * Liens et conflits que la synchronisation laisse en place.
+         */skipped: [String]) {
+        self.actions = actions
+        self.same = same
+        self.skipped = skipped
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SyncPlan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSyncPlan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SyncPlan {
+        return
+            try SyncPlan(
+                actions: FfiConverterSequenceTypeSyncAction.read(from: &buf), 
+                same: FfiConverterUInt64.read(from: &buf), 
+                skipped: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SyncPlan, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeSyncAction.write(value.actions, into: &buf)
+        FfiConverterUInt64.write(value.same, into: &buf)
+        FfiConverterSequenceString.write(value.skipped, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSyncPlan_lift(_ buf: RustBuffer) throws -> SyncPlan {
+    return try FfiConverterTypeSyncPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSyncPlan_lower(_ value: SyncPlan) -> RustBuffer {
+    return FfiConverterTypeSyncPlan.lower(value)
+}
+
+
 public struct TermSize: Equatable, Hashable {
     public var cols: UInt32
     public var rows: UInt32
@@ -3097,6 +3593,85 @@ public func FfiConverterTypeForwardKind_lift(_ buf: RustBuffer) throws -> Forwar
 #endif
 @Sendable public func FfiConverterTypeForwardKind_lower(_ value: ForwardKind) -> RustBuffer {
     return FfiConverterTypeForwardKind.lower(value)
+}
+
+
+
+
+public enum PersistentShell: Equatable, Hashable {
+    
+    /**
+     * `resumed` : la session existait déjà.
+     */
+    case `open`(id: UInt64, resumed: Bool
+    )
+    /**
+     * Le serveur n'a pas tmux, ou une version trop ancienne.
+     */
+    case unavailable(reason: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PersistentShell: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePersistentShell: FfiConverterRustBuffer {
+    typealias SwiftType = PersistentShell
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PersistentShell {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .`open`(id: try FfiConverterUInt64.read(from: &buf), resumed: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 2: return .unavailable(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PersistentShell, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .`open`(id,resumed):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt64.write(id, into: &buf)
+            FfiConverterBool.write(resumed, into: &buf)
+            
+        
+        case let .unavailable(reason):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersistentShell_lift(_ buf: RustBuffer) throws -> PersistentShell {
+    return try FfiConverterTypePersistentShell.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePersistentShell_lower(_ value: PersistentShell) -> RustBuffer {
+    return FfiConverterTypePersistentShell.lower(value)
 }
 
 
@@ -3315,6 +3890,89 @@ public func FfiConverterTypeSshError_lift(_ buf: RustBuffer) throws -> SshError 
     return FfiConverterTypeSshError.lower(value)
 }
 
+
+
+public enum SyncKind: Equatable, Hashable {
+    
+    case makeDir
+    case copy
+    /**
+     * Remplace un fichier différent.
+     */
+    case replace
+    case delete
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SyncKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSyncKind: FfiConverterRustBuffer {
+    typealias SwiftType = SyncKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SyncKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .makeDir
+        
+        case 2: return .copy
+        
+        case 3: return .replace
+        
+        case 4: return .delete
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SyncKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .makeDir:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .copy:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .replace:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .delete:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSyncKind_lift(_ buf: RustBuffer) throws -> SyncKind {
+    return try FfiConverterTypeSyncKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSyncKind_lower(_ value: SyncKind) -> RustBuffer {
+    return FfiConverterTypeSyncKind.lower(value)
+}
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -3390,6 +4048,54 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
+    typealias SwiftType = Data?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeRemoteEntry: FfiConverterRustBuffer {
+    typealias SwiftType = RemoteEntry?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRemoteEntry.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRemoteEntry.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]?
 
@@ -3439,6 +4145,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeAppKey: FfiConverterRustBuffer {
+    typealias SwiftType = [AppKey]
+
+    public static func write(_ value: [AppKey], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAppKey.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AppKey] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AppKey]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAppKey.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeForwardSpec: FfiConverterRustBuffer {
     typealias SwiftType = [ForwardSpec]
 
@@ -3456,6 +4187,31 @@ fileprivate struct FfiConverterSequenceTypeForwardSpec: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeForwardSpec.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeHostAuthority: FfiConverterRustBuffer {
+    typealias SwiftType = [HostAuthority]
+
+    public static func write(_ value: [HostAuthority], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHostAuthority.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HostAuthority] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HostAuthority]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHostAuthority.read(from: &buf))
         }
         return seq
     }
@@ -3581,6 +4337,31 @@ fileprivate struct FfiConverterSequenceTypeRemoteEntry: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeRemoteEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSyncAction: FfiConverterRustBuffer {
+    typealias SwiftType = [SyncAction]
+
+    public static func write(_ value: [SyncAction], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSyncAction.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SyncAction] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SyncAction]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSyncAction.read(from: &buf))
         }
         return seq
     }
@@ -3741,6 +4522,18 @@ public func connect(chain: [HostSpec], options: ConnectOptions, delegate: Connec
         )
 }
 /**
+ * Ajoute une autorité à la fin de `known_hosts`.
+ */
+public func addHostAuthority(hosts: String, publicKey: String, knownHostsPath: String?)throws   {try rustCallWithError(FfiConverterTypeSshError_lift) {
+        uniffiCallStatus in
+    uniffi_ayah_core_fn_func_add_host_authority(
+        FfiConverterString.lower(hosts),
+        FfiConverterString.lower(publicKey),
+        FfiConverterOptionString.lower(knownHostsPath),uniffiCallStatus
+    )
+}
+}
+/**
  * Retire toutes les clés d'un hôte de `~/.ssh/known_hosts`.
  * `ssh-keygen -R` sait traiter les noms hachés et garde une copie `.old`.
  */
@@ -3751,6 +4544,14 @@ public func forgetHostKey(host: String, port: UInt16)throws   {try rustCallWithE
         FfiConverterUInt16.lower(port),uniffiCallStatus
     )
 }
+}
+public func listHostAuthorities(knownHostsPath: String?) -> [HostAuthority]  {
+    return try!  FfiConverterSequenceTypeHostAuthority.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_ayah_core_fn_func_list_host_authorities(
+        FfiConverterOptionString.lower(knownHostsPath),uniffiCallStatus
+    )
+})
 }
 /**
  * Crée une clé Ed25519 au format OpenSSH. Refuse d'écraser un fichier.
@@ -3811,7 +4612,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_ayah_core_checksum_func_connect() != 49726) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_ayah_core_checksum_func_add_host_authority() != 62487) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_ayah_core_checksum_func_forget_host_key() != 40687) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ayah_core_checksum_func_list_host_authorities() != 23041) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ayah_core_checksum_func_generate_key() != 24476) {
@@ -3844,7 +4651,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_ayah_core_checksum_method_connection_open_sftp() != 54859) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_ayah_core_checksum_method_connection_open_persistent_shell() != 10371) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_ayah_core_checksum_method_connection_open_shell() != 47617) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ayah_core_checksum_method_connection_end_persistent_shell() != 30870) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ayah_core_checksum_method_connectiondelegate_confirm_host_key() != 64070) {
@@ -3853,10 +4666,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_ayah_core_checksum_method_connectiondelegate_prompt() != 37290) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_ayah_core_checksum_method_connectiondelegate_progress() != 62017) {
+    if (uniffi_ayah_core_checksum_method_connectiondelegate_sign() != 27047) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_ayah_core_checksum_method_connectiondelegate_disconnected() != 57653) {
+    if (uniffi_ayah_core_checksum_method_connectiondelegate_progress() != 47494) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ayah_core_checksum_method_connectiondelegate_disconnected() != 7638) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ayah_core_checksum_method_forward_port() != 31847) {
@@ -3892,7 +4708,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_ayah_core_checksum_method_sftp_rename() != 61469) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_ayah_core_checksum_method_sftp_stat() != 44930) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_ayah_core_checksum_method_sftp_upload() != 12283) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ayah_core_checksum_method_sftp_plan_sync() != 20352) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ayah_core_checksum_method_sftp_run_sync() != 35875) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ayah_core_checksum_method_transfer_cancel() != 37516) {

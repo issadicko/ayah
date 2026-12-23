@@ -53,11 +53,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        // Les sessions gardées par tmux reprendront : inutile d'alerter.
+        let panes = workspace?.tabs.flatMap(\.panes) ?? []
+        let tunnels = workspace?.store.activeSessions.contains { !$0.forwards.isEmpty } ?? false
+        if !panes.isEmpty, !tunnels, panes.allSatisfy({ $0.isPersistent || !$0.session.isConnected }) { return .terminateNow }
         let count = workspace?.store.activeSessions.filter(\.isConnected).count ?? 0
         guard count > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = count == 1 ? "Quitter et couper la connexion ?" : "Quitter et couper \(count) connexions ?"
-        alert.informativeText = "Les programmes lancés sans tmux s'arrêteront sur le serveur."
+        alert.informativeText = "Les programmes des sessions non gardées s'arrêteront sur le serveur."
         alert.addButton(withTitle: "Quitter")
         alert.addButton(withTitle: "Annuler")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
@@ -74,6 +78,8 @@ struct Commands: SwiftUI.Commands {
             Button("Importer ~/.ssh/config…") { workspace.isImporting = true }
             Divider()
             Button("Fermer") { if workspace.current != nil { workspace.closeCurrent() } else { NSApp.keyWindow?.performClose(nil) } }.keyboardShortcut("w")
+            Button("Fermer sans arrêter les programmes") { workspace.detachCurrent() }.keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(workspace.currentPane?.isPersistent != true)
         }
         CommandGroup(replacing: .sidebar) {
             Button("Palette de commandes") { workspace.isPaletteShown.toggle() }.keyboardShortcut("k")

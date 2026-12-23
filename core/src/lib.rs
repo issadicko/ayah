@@ -14,6 +14,7 @@ mod sftp;
 mod shell;
 mod sshconfig;
 mod sync;
+mod tmux;
 
 pub use conn::*;
 pub use error::*;
@@ -24,6 +25,7 @@ pub use sftp::*;
 pub use shell::*;
 pub use sshconfig::*;
 pub use sync::*;
+pub use tmux::PersistentShell;
 
 use std::future::Future;
 use std::sync::OnceLock;

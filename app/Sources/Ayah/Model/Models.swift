@@ -17,6 +17,8 @@ struct Host: Codable, Identifiable, Hashable {
     var group = ""
     var tags: [String] = []
     var startupCommand = ""
+    /// Garder les programmes en vie pendant une coupure. nil vaut oui : les hôtes déjà enregistrés n'ont pas ce champ.
+    var persists: Bool?
     var tunnels: [Tunnel] = []
     /// Alias d'origine dans ~/.ssh/config : une nouvelle importation met à jour cet hôte.
     var sshAlias: String?
@@ -24,6 +26,12 @@ struct Host: Codable, Identifiable, Hashable {
 
     var name: String { label.isEmpty ? address : label }
     var endpoint: String { "\(user)@\(address)" + (port == 22 ? "" : ":\(port)") }
+
+    /// Un hôte qui lance déjà tmux ou screen garde sa propre commande.
+    var keepsShell: Bool {
+        let words = startupCommand.split { !$0.isLetter }
+        return persists ?? true && !words.contains("tmux") && !words.contains("screen")
+    }
 
     func matches(_ query: String) -> Bool {
         let haystack = ([label, address, user, group] + tags).joined(separator: " ")
@@ -127,4 +135,13 @@ struct Snippet: Codable, Identifiable, Hashable {
     var id = UUID()
     var name = ""
     var command = ""
+}
+
+/// Session gardée ouverte sur un serveur. Propre à ce Mac : jamais synchronisée.
+struct SavedShell: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var hostID: UUID
+    var name: String
+
+    static func newName() -> String { "ayah-" + UUID().uuidString.prefix(8).lowercased() }
 }

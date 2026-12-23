@@ -5,6 +5,10 @@ import Foundation
 final class Store {
     private(set) var hosts: [Host] = []
     private(set) var snippets: [Snippet] = []
+    /// Sessions distantes que ce Mac peut reprendre.
+    private(set) var shells: [SavedShell] = []
+    /// Clés de la Secure Enclave. Elles ne marchent que sur ce Mac : jamais synchronisées.
+    private(set) var enclaveKeys: [EnclaveKey] = []
     /// Erreur d'enregistrement à montrer à l'utilisateur.
     var saveError: String?
     /// Appelé après chaque modification à synchroniser.
@@ -19,6 +23,8 @@ final class Store {
             let database = try Database(path: path ?? ProcessInfo.processInfo.environment["AYAH_DB"] ?? Database.defaultPath())
             hosts = try database.load(Host.self, kind: "host")
             snippets = try database.load(Snippet.self, kind: "snippet")
+            shells = try database.load(SavedShell.self, kind: "shell")
+            enclaveKeys = try database.load(EnclaveKey.self, kind: "enclave")
             opened = database
         } catch {
             // Sans lecture complète, on n'écrit rien : on risquerait d'écraser des données.
@@ -38,6 +44,12 @@ final class Store {
         do { try action(database); onChange?() } catch { saveError = error.localizedDescription }
     }
 
+    /// Écrit sans déclencher la synchronisation.
+    private func persistLocally(_ action: (Database) throws -> Void) {
+        guard let database else { return }
+        do { try action(database) } catch { saveError = error.localizedDescription }
+    }
+
     // MARK: Hôtes
 
     var groups: [String] { Set(hosts.map(\.group)).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
@@ -55,6 +67,7 @@ final class Store {
         session(host.id).disconnect()
         sessions[host.id] = nil
         forgetPassword(host)
+        for shell in shells where shell.hostID == host.id { forget(shell.name) }
         hosts.removeAll { $0.id == host.id }
         persist { try $0.delete(kind: "host", id: host.id) }
         for var other in hosts where other.jumpIDs.contains(host.id) {
@@ -102,6 +115,40 @@ final class Store {
     }
 
     var activeSessions: [HostSession] { Array(sessions.values) }
+
+    // MARK: Sessions distantes
+
+    func remember(_ name: String, on hostID: UUID) {
+        guard !shells.contains(where: { $0.name == name }) else { return }
+        let shell = SavedShell(hostID: hostID, name: name)
+        shells.append(shell)
+        persistLocally { try $0.save(shell, kind: "shell", id: shell.id) }
+    }
+
+    func forget(_ name: String) {
+        for shell in shells where shell.name == name { persistLocally { try $0.remove(kind: "shell", id: shell.id) } }
+        shells.removeAll { $0.name == name }
+    }
+
+    // MARK: Clés de la Secure Enclave
+
+    func add(_ key: EnclaveKey) {
+        enclaveKeys.append(key)
+        persistLocally { try $0.save(key, kind: "enclave", id: key.id) }
+    }
+
+    func delete(_ key: EnclaveKey) {
+        enclaveKeys.removeAll { $0.id == key.id }
+        persistLocally { try $0.remove(kind: "enclave", id: key.id) }
+        for var host in hosts where host.keyPaths.contains(key.path) {
+            host.keyPaths.removeAll { $0 == key.path }
+            save(host)
+        }
+    }
+
+    func enclaveKey(_ path: String) -> EnclaveKey? {
+        EnclaveKey.id(from: path).flatMap { id in enclaveKeys.first { $0.id == id } }
+    }
 
     // MARK: Snippets
 
