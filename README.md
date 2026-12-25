@@ -4,7 +4,7 @@ Ayah est un client SSH natif pour Mac. Il réunit les terminaux, les fichiers, l
 
 Le moteur SSH est écrit en Rust. L'interface est en SwiftUI. Le terminal utilise [libghostty](https://github.com/Lakr233/libghostty-spm), le moteur de Ghostty, qui dessine le texte avec le GPU.
 
-Site : [issadicko.github.io/ayah](https://issadicko.github.io/ayah/)
+Site : [ayah.dickode.net](https://ayah.dickode.net)
 
 **État : version 0.3.** Les tests passent contre un `sshd` local et un Linux dans Docker. L'app a encore peu servi sur de vrais serveurs.
 
