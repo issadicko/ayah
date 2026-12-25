@@ -1,0 +1,76 @@
+<!-- Calcule verre.webp et fond.webp. Dans la console : await render(1400, 1400, 0, 20) pour l'objet, await render(2400, 1500, 1, 4) pour le fond. -->
+<!doctype html><canvas id=c></canvas><script>
+const FS=`#version 300 es
+precision highp float; out vec4 o; uniform vec2 R,J; uniform int MODE; uniform float IOR;
+// ---- Fond : plis de lumière sarcelle sur graphite
+vec3 silk(vec2 p){
+  vec2 q=p; float a=0.; vec3 c=vec3(.009,.012,.014);
+  c+=(MODE==1?vec3(.016,.022,.022):vec3(.008,.050,.048))*smoothstep(1.7,-.6,length(p-vec2(.75,.15)));
+  for(int i=0;i<5;i++){ float f=float(i);
+    float y=q.y+.34*sin(q.x*1.05+f*1.27+.6)+.13*sin(q.x*2.3-f*.9)+(f-2.)*.36-.12*q.x;
+    float w=.10+.05*sin(q.x*1.6+f*2.1);
+    float edge=exp(-pow(max(y,0.)/(.32+w),1.25))*smoothstep(-.012,.012,y);
+    float rim=exp(-pow(y/.012,2.))*.55;
+    vec3 t=mix(vec3(.10,.115,.15),vec3(.06,.80,.70),.5+.5*sin(f*1.9+q.x*.9));
+    vec3 u=MODE==1?mix(vec3(.075,.090,.12),vec3(.03,.24,.21),.5+.5*sin(f*1.9+q.x*.9)):t; // Le fond reste sombre, le verre garde ses reflets.
+    c+=(u*edge*.26+t*rim*(MODE==1?.26:.5))*(.35+.65*smoothstep(-2.2,1.6,q.x+f*.2-.5)); }
+  return c; }
+// ---- Studio : boîtes à lumière pour les reflets
+float box2(vec2 p,vec2 b,float s){vec2 d=abs(p)-b;return smoothstep(s,-s,max(d.x,d.y));}
+vec3 env(vec3 d){
+  if(d.z<-.02){ vec2 p=d.xy/(-d.z)*1.35; return silk(p*.9+vec2(.45,.1))*1.25+vec3(.6,1.,.95)*.9*box2(p-vec2(1.5,1.2),vec2(.5,.16),.2); }
+  vec3 c=vec3(.022,.028,.030)+vec3(.055,.085,.085)*max(d.y,0.);
+  vec2 p=d.xy/(abs(d.z)+.25);
+  c+=vec3(1.02,1.,.97)*6.5*box2(p-vec2(-.9,1.35),vec2(.75,.22),.06);
+  c+=vec3(.80,1.,.96)*4.5*box2(p-vec2(1.75,.2),vec2(.13,1.1),.05);
+  c+=vec3(.15,.95,.80)*2.4*box2(p-vec2(-1.9,-.4),vec2(.12,.8),.08);
+  return c; }
+// ---- Forme : le chevron et le curseur de l'icône
+mat3 M;
+float seg(vec2 p,vec2 a,vec2 b){vec2 q=p-a,d=b-a;return length(q-d*clamp(dot(q,d)/dot(d,d),0.,1.));}
+float slab(float d,float z,float h){ float e=.10; vec2 w=vec2(d+e,abs(z)-h+e); return min(max(w.x,w.y),0.)+length(max(w,0.))-e; }
+float map(vec3 p){ p=M*p;
+  vec2 q=vec2(p.x+.06,abs(p.y));
+  float c=slab(seg(q,vec2(-.86,.70),vec2(-.14,0.))-.185,p.z,.21);
+  vec2 k=abs(p.xy-vec2(.64,0.))-vec2(.27,.82)+.12;
+  float b=slab(length(max(k,0.))+min(max(k.x,k.y),0.)-.12,p.z-.10,.25);
+  return min(c,b); }
+vec3 nor(vec3 p){vec2 e=vec2(.0012,-.0012);return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));}
+float march(vec3 o,vec3 d,float s){float t=.004;for(int i=0;i<130;i++){float h=s*map(o+d*t);if(h<.0004)return t;t+=h*.9;if(t>9.)break;}return -1.;}
+float fres(vec3 d,vec3 n){float f=pow(1.-clamp(-dot(d,n),0.,1.),5.);return .04+.96*f;}
+void main(){
+  vec2 uv=(gl_FragCoord.xy+J-.5*R)/R.y*2.;
+  if(MODE==1){vec3 k=silk(uv*.92+vec2(.1,.05)); k*=mix(.20,.62,smoothstep(-1.5,1.5,uv.x+uv.y*.35)); o=vec4(k,1.);return;}
+  float cy=cos(-.52),sy=sin(-.52),cx=cos(.20),sx=sin(.20),cz=cos(.06),sz=sin(.06);
+  M=mat3(cz,sz,0,-sz,cz,0,0,0,1)*mat3(1,0,0,0,cx,sx,0,-sx,cx)*mat3(cy,0,-sy,0,1,0,sy,0,cy);
+  vec3 ro=vec3(0,0,5.2),rd=normalize(vec3(uv*.262,-1.));
+  float t=march(ro,rd,1.); if(t<0.){o=vec4(0);return;}
+  vec3 p=ro+rd*t,n=nor(p),c=vec3(0); float thr=1.; vec3 tint=vec3(1);
+  float f=fres(rd,n); vec3 rr=reflect(rd,n); c+=f*env(rr)+.03*env(rr);
+  thr*=1.-f; vec3 d=refract(rd,n,1./IOR); bool ins=true; p-=n*.003;
+  for(int b=0;b<9;b++){
+    float h=march(p,d,ins?-1.:1.);
+    if(h<0.){ break; }
+    if(ins) tint*=exp(-vec3(2.1,.30,.46)*h);
+    p+=d*h; n=nor(p);
+    if(ins){ vec3 q=refract(d,-n,IOR); if(dot(q,q)<.01){ d=reflect(d,-n); p-=n*.003; } else { float g=fres(d,-n); c+=thr*tint*g*.25*env(q); thr*=1.-g*.5; d=q; ins=false; p+=n*.003; } }
+    else { float g=fres(d,n); c+=thr*tint*g*env(reflect(d,n)); thr*=1.-g; d=refract(d,n,1./IOR); ins=true; p-=n*.003; }
+  }
+  c+=thr*tint*env(d);
+  o=vec4(c,1.); }`;
+window.render=async(w,h,mode,n)=>{const c=document.getElementById('c');c.width=w;c.height=h;const g=c.getContext('webgl2',{preserveDrawingBuffer:true,premultipliedAlpha:false});
+ const sh=(t,s)=>{const x=g.createShader(t);g.shaderSource(x,s);g.compileShader(x);if(!g.getShaderParameter(x,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(x));return x};
+ g.getExtension('EXT_color_buffer_float');const P=g.createProgram();g.attachShader(P,sh(g.VERTEX_SHADER,`#version 300 es
+ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`));g.attachShader(P,sh(g.FRAGMENT_SHADER,FS));g.linkProgram(P);g.useProgram(P);
+ const tx=g.createTexture();g.bindTexture(g.TEXTURE_2D,tx);g.texStorage2D(g.TEXTURE_2D,1,g.RGBA32F,w,h);const fb=g.createFramebuffer();g.bindFramebuffer(g.FRAMEBUFFER,fb);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,tx,0);
+ const U=(k)=>g.getUniformLocation(P,k);g.viewport(0,0,w,h);g.uniform2f(U('R'),w,h);g.uniform1i(U('MODE'),mode);g.enable(g.SCISSOR_TEST);
+ const A=new Float32Array(w*h*4),B=new Float32Array(w*h*4);const T=256;
+ for(let s=0;s<n;s++){const jx=((s*.7548776662)%1)-.5,jy=((s*.569840291)%1)-.5;g.uniform2f(U('J'),jx,jy);
+  for(const [k,ior] of mode?[[-1,1.4]]:[[0,1.40],[1,1.425],[2,1.45]]){g.uniform1f(U('IOR'),ior);
+   for(let y=0;y<h;y+=T)for(let x=0;x<w;x+=T){g.scissor(x,y,T,T);g.drawArrays(g.TRIANGLES,0,3);g.finish();}
+   g.readPixels(0,0,w,h,g.RGBA,g.FLOAT,B);
+   if(k<0)for(let i=0;i<A.length;i++)A[i]+=B[i];else for(let i=k;i<A.length;i+=4){A[i]+=B[i];if(k===1)A[i+2]+=B[i+2];}}}
+ const out=new Uint8ClampedArray(w*h*4),tm=(x)=>{x*=1.12;x=x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);return 255*Math.pow(Math.min(Math.max(x,0),1),1/2.2)};
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4,j=((h-1-y)*w+x)*4,a=A[i+3]/n;const e=Math.max(a,1e-4)*n,dn=(Math.random()-.5)*1.4;for(let k=0;k<3;k++)out[j+k]=tm(A[i+k]/e)+dn;out[j+3]=a*255;}
+ const d=document.createElement('canvas');d.width=w;d.height=h;d.getContext('2d').putImageData(new ImageData(out,w,h),0,0);return d.toDataURL('image/png');};
+</script>

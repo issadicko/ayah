@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 config="${1:-release}"
 export MACOSX_DEPLOYMENT_TARGET=14.0
+# Rust écrit le chemin des sources dans le binaire : on retire le dossier personnel de celui qui construit.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
 
 (cd core && cargo build --release --lib)
 

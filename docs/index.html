@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ayah, le client SSH pour Mac qui garde tes programmes en vie</title>
+<meta name="description" content="Ayah réunit terminaux, fichiers, tunnels et tableau de bord de tes serveurs. Une coupure n'arrête plus tes programmes. Gratuit, sans compte, code public.">
+<link rel="canonical" href="https://issadicko.github.io/ayah/">
+<meta property="og:title" content="Ayah, le client SSH pour Mac qui garde tes programmes en vie">
+<meta property="og:description" content="Terminaux, fichiers, tunnels et tableau de bord de tes serveurs, dans une seule fenêtre.">
+<meta property="og:image" content="https://issadicko.github.io/ayah/partage.jpg">
+<meta property="og:url" content="https://issadicko.github.io/ayah/">
+<meta property="og:locale" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b0f10">
+<link rel="icon" href="favicon.png">
+<link rel="preload" href="fonts/next.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+<a class="skip" href="#contenu">Aller au contenu</a>
+
+<nav class="glass" aria-label="Principale">
+  <a class="brand" href="./"><img src="icon.png" width="36" height="36" alt="">Ayah</a>
+  <a href="#essayer">Essayer</a>
+  <a href="#serveur">Fonctions</a>
+  <a href="#installer">Installer</a>
+  <a href="https://github.com/issadicko/ayah">Code source</a>
+</nav>
+
+<header class="hero">
+  <div class="pitch">
+    <h1>Ta connexion coupe,<br>ton programme continue.</h1>
+    <p>Ayah est un client SSH pour Mac. Il réunit les terminaux, les fichiers, les tunnels et l'état de tes serveurs dans une seule fenêtre.</p>
+    <div class="actions">
+      <a class="button" href="https://github.com/issadicko/ayah/releases/latest/download/Ayah.dmg">Télécharger pour Mac</a>
+      <a class="button glass" href="#essayer">Essayer ici</a>
+    </div>
+    <p class="note">Gratuit. macOS 14 ou plus récent, Mac à puce Apple.</p>
+  </div>
+  <img class="object" src="verre.webp" width="1100" height="1034" alt="" fetchpriority="high">
+</header>
+
+<main id="contenu">
+  <figure class="window glass">
+    <img src="app.webp" srcset="app-1000.webp 1000w, app.webp 1770w" sizes="(max-width: 1040px) 92vw, 960px" width="1770" height="1110" loading="lazy"
+      alt="La fenêtre d'Ayah&nbsp;: la liste des serveurs à gauche, puis trois terminaux du serveur web-01 avec htop, un journal et un dossier.">
+  </figure>
+  <p class="caption"><kbd>⌘D</kbd> divise le terminal. <kbd>⌘K</kbd> ouvre un serveur par son nom.</p>
+
+  <section id="essayer">
+    <h2>Coupe le réseau, tu ne perds rien</h2>
+    <p class="lead">Un import tourne sur le serveur. Coupe le réseau, attends un peu, puis rétablis-le.</p>
+    <div class="panel glass duo">
+      <div class="term" role="img" aria-label="Terminal de démonstration où défilent les lignes d'un import">
+        <div id="lines" class="lines"></div>
+        <div id="lost" class="lost" hidden><strong>Connexion perdue</strong><span>Ayah réessaie tout seul.</span></div>
+      </div>
+      <div class="side">
+        <div class="meter"><span>Sur le serveur <em id="server-count"></em></span><i><b id="server-bar"></b></i></div>
+        <div class="meter mac"><span>Affiché sur ton Mac <em id="mac-count"></em></span><i><b id="mac-bar"></b></i></div>
+        <button id="cut" class="button" type="button">Couper le réseau</button>
+        <p id="cut-note" role="status"></p>
+      </div>
+    </div>
+    <p class="quiet after">Cette démonstration tourne dans ta page, sans serveur. Dans l'app, il faut tmux 3.0 ou plus sur le serveur. Tu n'as rien à régler.</p>
+  </section>
+
+  <section class="typing">
+    <div>
+      <h2>Tape vite, même sur un serveur lent</h2>
+      <p>Un client SSH classique affiche une lettre quand le serveur la renvoie. Ayah l'affiche tout de suite, soulignée, puis la confirme.</p>
+      <p class="quiet">Un mot de passe ne s'affiche pas, car le serveur ne renvoie jamais ses lettres.</p>
+    </div>
+    <div class="panel glass">
+      <h3>Client classique</h3>
+      <div class="term" id="slow" aria-hidden="true"></div>
+      <h3>Ayah</h3>
+      <div class="term" id="fast" aria-hidden="true"></div>
+      <label class="field">Tape une commande<input id="typed" type="text" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="docker compose logs"></label>
+      <fieldset id="delays"><legend>Temps de réponse du serveur</legend>
+        <label><input type="radio" name="delay" value="80">80 ms</label>
+        <label><input type="radio" name="delay" value="250" checked>250 ms</label>
+        <label><input type="radio" name="delay" value="600">600 ms</label>
+      </fieldset>
+    </div>
+  </section>
+
+  <section id="serveur" class="shot">
+    <h2>Vois ce qui ralentit ton serveur</h2>
+    <p class="lead"><kbd>⌘I</kbd> affiche le processeur, la mémoire, les disques, les services et les conteneurs Docker. Ayah lit tout par SSH&nbsp;: tu n'installes rien sur le serveur.</p>
+    <figure class="window glass"><img src="tableau.webp" width="1770" height="1110" loading="lazy" alt="Le tableau de bord de web-01&nbsp;: processeur à 3&nbsp;%, mémoire, réseau, disque, processus, sessions gardées et conteneurs."></figure>
+  </section>
+
+  <section class="shot">
+    <h2>Modifie un fichier distant dans ton éditeur</h2>
+    <p class="lead">Double-clique sur un fichier du serveur&nbsp;: il s'ouvre dans ton éditeur. Chaque enregistrement repart sur le serveur. Si quelqu'un l'a changé entre-temps, Ayah te demande quelle version garder.</p>
+    <figure class="window glass"><img src="fichiers.webp" width="1770" height="1110" loading="lazy" alt="Deux panneaux de fichiers, ce Mac et le serveur. En bas, le fichier app.conf est ouvert dans l'éditeur."></figure>
+  </section>
+
+  <section class="uses">
+    <h2>Ce qu'Ayah fait aussi</h2>
+    <dl class="glass">
+      <div><dt>Tes serveurs sont déjà dans ~/.ssh/config</dt><dd>Ayah importe tes hôtes, tes clés, tes rebonds et tes tunnels. Il partage <code>known_hosts</code> avec la commande <code>ssh</code>.</dd></div>
+      <div><dt>Ta base de données n'écoute que sur le serveur</dt><dd>Ouvre un tunnel local, distant ou SOCKS5. Ayah le relance après une coupure.</dd></div>
+      <div><dt>Tu tapes la même commande sur cinq serveurs</dt><dd>Garde-la comme snippet, puis lance-la sur les serveurs que tu choisis.</dd></div>
+      <div><dt>Tu ne veux pas laisser ta clé dans un fichier</dt><dd>Crée-la dans la Secure Enclave, la puce de sécurité du Mac. Touch ID l'autorise, et personne ne peut la copier.</dd></div>
+      <div><dt>Deux dossiers doivent être identiques</dt><dd>Ayah les compare et te montre la liste des changements avant de copier.</dd></div>
+      <div><dt>Une commande t'échappe</dt><dd>Demande-la à Claude, avec ta propre clé API. Il propose, tu décides de la lancer.</dd></div>
+    </dl>
+  </section>
+
+  <section class="trust">
+    <h2>Avant de lui confier tes serveurs</h2>
+    <div class="columns glass">
+      <div>
+        <h3>Ce qui te protège</h3>
+        <ul>
+          <li>Tes mots de passe restent dans le Trousseau de ton Mac.</li>
+          <li>Ayah refuse un serveur dont la clé a changé.</li>
+          <li>Un serveur ne peut pas lire ton presse-papiers.</li>
+          <li>Il n'y a ni compte à créer, ni serveur d'Ayah entre toi et tes machines.</li>
+          <li>Tout le code est <a href="https://github.com/issadicko/ayah">public</a>.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Ce qu'il faut savoir</h3>
+        <ul>
+          <li>Ayah est jeune&nbsp;: version 0.3. Il a encore peu servi sur de vrais serveurs. Garde un autre accès aux tiens.</li>
+          <li>Une session gardée s'arrête si le serveur redémarre.</li>
+          <li>Une clé de la Secure Enclave disparaît avec le Mac.</li>
+          <li>Les YubiKey passent par un agent SSH. Aucune vraie clé n'a encore été testée.</li>
+          <li>L'app est en français seulement.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="installer" class="install">
+    <h2>Installer Ayah en trois étapes</h2>
+    <ol class="glass">
+      <li><h3>Télécharge et range l'app</h3>
+        <p>Ouvre le fichier .dmg, puis glisse Ayah dans le dossier Applications.</p>
+        <a class="button" href="https://github.com/issadicko/ayah/releases/latest/download/Ayah.dmg">Télécharger pour Mac</a></li>
+      <li><h3>Autorise la première ouverture</h3>
+        <p>Ouvre Ayah. macOS le bloque, car l'app n'a pas été validée par Apple&nbsp;: cette validation exige un abonnement de 99 $ par an. Ferme le message.</p>
+        <p>Va dans Réglages Système, puis Confidentialité et sécurité. Descends jusqu'à «&nbsp;Ayah&nbsp;» et clique sur «&nbsp;Ouvrir quand même&nbsp;».</p></li>
+      <li><h3>Ajoute ton premier serveur</h3>
+        <p>Clique sur «&nbsp;Importer ~/.ssh/config&nbsp;», ou appuie sur <kbd>⌘N</kbd> pour remplir une adresse.</p></li>
+    </ol>
+    <p class="quiet">Pour vérifier le fichier téléchargé, compare son empreinte à celle de la <a href="https://github.com/issadicko/ayah/releases/latest">page de la version</a>. Tu peux aussi <a href="https://github.com/issadicko/ayah#construire-soi-même">construire l'app toi-même</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Ayah est un logiciel libre, sous <a href="https://github.com/issadicko/ayah/blob/main/LICENSE">licence MIT</a>. Un problème&nbsp;? <a href="https://github.com/issadicko/ayah/issues">Signale-le sur GitHub</a>.</p>
+  <p>Ce site ne dépose aucun cookie et ne mesure pas tes visites. GitHub, qui l'héberge, voit ton adresse IP.</p>
+</footer>
+<script src="script.js" defer></script>
+</body>
+</html>

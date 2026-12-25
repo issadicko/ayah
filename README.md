@@ -4,6 +4,8 @@ Ayah est un client SSH natif pour Mac. Il réunit les terminaux, les fichiers, l
 
 Le moteur SSH est écrit en Rust. L'interface est en SwiftUI. Le terminal utilise [libghostty](https://github.com/Lakr233/libghostty-spm), le moteur de Ghostty, qui dessine le texte avec le GPU.
 
+Site : [issadicko.github.io/ayah](https://issadicko.github.io/ayah/)
+
 **État : version 0.3.** Les tests passent contre un `sshd` local et un Linux dans Docker. L'app a encore peu servi sur de vrais serveurs.
 
 ## Fonctions
@@ -25,7 +27,22 @@ Le moteur SSH est écrit en Rust. L'interface est en SwiftUI. Le terminal utilis
 
 ## Installer
 
-Aucune version compilée n'est publiée. Il faut construire l'app.
+Il faut macOS 14 ou plus récent, sur un Mac à puce Apple.
+
+1. Téléchargez le fichier `.dmg` de la [dernière version](https://github.com/issadicko/ayah/releases/latest).
+2. Ouvrez-le et glissez Ayah dans Applications.
+3. Lancez Ayah. macOS le bloque la première fois, car Apple n'a pas validé cette app.
+4. Ouvrez **Réglages Système › Confidentialité et sécurité**, descendez jusqu'à « Ayah », puis cliquez sur **Ouvrir quand même**.
+
+Le fichier `.sha256` fourni à côté vérifie votre téléchargement :
+
+```bash
+shasum -a 256 -c Ayah-*.dmg.sha256
+```
+
+### Construire soi-même
+
+Une app construite sur votre Mac s'ouvre sans blocage.
 
 Prérequis :
 

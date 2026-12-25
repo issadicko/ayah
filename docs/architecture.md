@@ -118,8 +118,14 @@ Le Trousseau reste celui de l'utilisateur.
 
 ## Distribuer
 
-`scripts/build.sh` signe l'app pour le Mac qui la construit. Pour la distribuer, passez un certificat Developer ID dans `AYAH_SIGN_ID`, puis faites notariser l'app par Apple.
+`scripts/build.sh` signe l'app pour le Mac qui la construit. `scripts/make-dmg.sh` en fait un `.dmg` et son empreinte. Joignez les trois fichiers créés à la version GitHub : le site télécharge `Ayah.dmg`.
+
+Sans certificat, macOS bloque la première ouverture chez les autres. Pour l'éviter, passez un certificat Developer ID dans `AYAH_SIGN_ID`, puis faites notariser l'app par Apple.
 
 ## Essayer l'assistant sans clé
 
 `AYAH_CLAUDE_URL` remplace l'adresse de l'API par un serveur local. Ayah n'envoie alors pas la vraie clé.
+
+## Le site
+
+La page est dans `docs/`, sans étape de construction. `scripts/site/verre.html` calcule l'objet en verre et le fond. Les captures montrent la vraie app, reliée à un serveur de démonstration dont les services et les conteneurs sont fictifs.
